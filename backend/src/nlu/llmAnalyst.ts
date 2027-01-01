@@ -172,6 +172,9 @@ function coerceSpec(input: unknown): unknown {
   record.dimensions = asStringList(record.dimensions);
   record.measures = asStringList(record.measures);
   if (record.filters === undefined || record.filters === null) record.filters = [];
+  else if (!Array.isArray(record.filters)) {
+    throw new QuerySecurityError('Model output included malformed filters.');
+  }
   if (record.orderBy === null) delete record.orderBy;
   if (typeof record.limit === 'number' && record.limit > 50) record.limit = 50;
   if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);

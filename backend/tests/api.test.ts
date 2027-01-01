@@ -77,7 +77,7 @@ describe('API', () => {
     expect(response.body.data.table.rows.length).toBe(50);
     expect(response.body.data.explanation.totalCount).toBeGreaterThan(50);
     expect(response.body.data.answerText).toMatch(/of \d/);
-    expect(response.body.data.explanation.sqlPreview.toLowerCase()).toContain('limit ? offset ?');
+    expect(response.body.data.explanation.sqlPreview.toLowerCase()).toContain('limit 50 offset 0');
     expect(response.body.data.provider).toBe('mock');
   });
 

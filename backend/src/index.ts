@@ -5,7 +5,7 @@ import { logger } from './logger.js';
 
 const app = createApp();
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   logger.info('api_started', {
     port: config.port,
     aiProvider: config.aiProvider,
@@ -18,3 +18,11 @@ app.listen(config.port, () => {
     });
   }
 });
+
+function shutdown(signal: string): void {
+  logger.info('api_stopping', { signal });
+  server.close(() => process.exit(0));
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

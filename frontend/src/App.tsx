@@ -34,8 +34,17 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    const saved = window.localStorage.getItem('cda-chat');
+    if (saved) {
+      try {
+        setTurns(JSON.parse(saved) as ChatTurn[]);
+      } catch {
+        window.localStorage.removeItem('cda-chat');
+      }
+    }
     void fetchSuggestions()
       .then(setSuggestions)
       .catch(() => undefined);
@@ -62,6 +71,10 @@ export default function App() {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
+  }, [turns]);
+
+  useEffect(() => {
+    window.localStorage.setItem('cda-chat', JSON.stringify(turns.filter((turn) => !turn.pending)));
   }, [turns]);
 
   const history = useMemo(() => turns.filter((turn) => turn.answer || turn.error), [turns]);
@@ -94,6 +107,8 @@ export default function App() {
       }, 620),
     ];
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       const historyTurns = turns
         .filter((turn) => turn.answer)
@@ -104,7 +119,7 @@ export default function App() {
           ...(turn.answer?.spec ? { spec: turn.answer.spec } : {}),
           ...(turn.answer?.resultRows ? { resultRows: turn.answer.resultRows } : {}),
         }));
-      const answer = await askQuestion(trimmed, historyTurns);
+      const answer = await askQuestion(trimmed, historyTurns, controller.signal);
       setTurns((current) =>
         current.map((turn) => (turn.id === id ? { id, question: trimmed, answer } : turn)),
       );
@@ -143,6 +158,17 @@ export default function App() {
             onClick={() => setSidebarOpen((open) => !open)}
           >
             History
+          </button>
+          <button
+            className="ghost-btn"
+            type="button"
+            onClick={() => {
+              abortRef.current?.abort();
+              setTurns([]);
+              window.localStorage.removeItem('cda-chat');
+            }}
+          >
+            New chat
           </button>
           <button className="ghost-btn" type="button" onClick={toggleTheme}>
             {theme === 'light' ? 'Dark mode' : 'Light mode'}
@@ -230,7 +256,18 @@ export default function App() {
                       </div>
                     </div>
                   ) : null}
-                  {turn.error ? <div className="error-banner">{turn.error}</div> : null}
+                  {turn.error ? (
+                    <div className="error-banner">
+                      {turn.error}{' '}
+                      <button
+                        className="ghost-btn"
+                        type="button"
+                        onClick={() => void submit(turn.question)}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : null}
                   {turn.answer ? (
                     <AssistantMessage
                       answer={turn.answer}
@@ -276,6 +313,15 @@ export default function App() {
                   }
                 }}
               />
+              {busy ? (
+                <button
+                  className="ghost-btn"
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                >
+                  Cancel
+                </button>
+              ) : null}
               <button className="send-btn" type="submit" disabled={busy || draft.trim() === ''}>
                 Ask
               </button>

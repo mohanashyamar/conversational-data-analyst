@@ -42,16 +42,14 @@ export async function answerQuestion(
     new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
     }),
-  ]).catch(
-    (): Interpretation => ({
-      kind: 'unsupported',
-      confidence: 0,
-      templateId: null,
-      spec: null,
-      rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
-      suggestions: [],
-    }),
-  );
+  ]).catch((): Interpretation => ({
+    kind: 'unsupported',
+    confidence: 0,
+    templateId: null,
+    spec: null,
+    rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
+    suggestions: [],
+  }));
 
   const providerFields = {
     ...(interpretation.provider ? { provider: interpretation.provider } : {}),

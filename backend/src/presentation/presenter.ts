@@ -590,6 +590,17 @@ function choosePresentations(
   return { presentations: [...new Set(presentations)], defaultPresentation };
 }
 
+function bindSqlPreview(sql: string, params: unknown[]): string {
+  let index = 0;
+  return sql.replace(/\?/g, () => {
+    const value = params[index];
+    index += 1;
+    if (typeof value === 'number') return String(value);
+    if (value === null || value === undefined) return 'NULL';
+    return `'${String(value).replace(/'/g, "''")}'`;
+  });
+}
+
 export function presentAnswer(args: {
   question: string;
   spec: QuerySpec;
@@ -629,7 +640,7 @@ export function presentAnswer(args: {
       filters: describeFilters(args.spec),
       confidence: args.confidence,
       interpretation: args.interpretation,
-      sqlPreview: args.compiled.sql,
+      sqlPreview: bindSqlPreview(args.compiled.sql, args.compiled.params),
     },
     suggestions: args.followUps ?? [],
   };

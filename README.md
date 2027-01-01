@@ -276,6 +276,12 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 - Add observability (request ids are already returned), contract tests, and CI for lint/typecheck/test.
 - Serve the built frontend from the API or a CDN, and run migrations instead of a local seed script.
 
+## Voice and conversation
+
+Asha can greet you, say thanks, and explain what this app can answer. Pure conversation stays inside the banking dataset and never invents figures. A greeting mixed with a data question, such as “hi, how many customers?”, still runs the query.
+
+The composer has a microphone button when the browser supports the Web Speech API. Choose English (India), Tamil, or Hindi, edit the transcript, or turn on auto-send. Read aloud speaks only the answer summary. If speech is unavailable, the mic stays disabled and typing still works.
+
 ## Live evaluation
 
 `npm run eval` is opt-in and is not run in CI. Set `RUN_LIVE_EVAL=1` plus the provider keys, then run `npm run eval`. The held-out questions and reference SQL live in `backend/src/eval/questions.ts`. This README does not publish an accuracy number until that live run has actually been executed with keys.

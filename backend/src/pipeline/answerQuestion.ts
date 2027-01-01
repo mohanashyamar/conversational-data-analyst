@@ -2,6 +2,7 @@ import type { AnalystAnswer, ConversationTurn } from '@cda/shared';
 import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
+import { classifyConversation } from '../nlu/conversation.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { compileQuery } from '../query/builder.js';
@@ -28,6 +29,21 @@ export async function answerQuestion(
   const hit = cache.get(key);
   if (hit) {
     return { answer: hit, cached: true };
+  }
+
+  const conversation = classifyConversation(question);
+  if (conversation) {
+    const answer = presentNonQuery({
+      question,
+      status: conversation.kind === 'refuse' ? 'unsupported' : 'chat',
+      message: conversation.reply,
+      suggestions: conversation.suggestions,
+      confidence: 1,
+      provider: 'mock',
+      providerLabel: 'Conversation',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
   }
 
   const interpretation = await Promise.race([

@@ -3,6 +3,7 @@ import type { AnalystAnswer, SuggestionItem } from '@cda/shared';
 import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { askQuestion, fetchOverview, fetchSuggestions } from './api/client';
 import { AssistantMessage } from './components/AssistantMessage';
+import { VoiceControls } from './components/VoiceControls';
 import { useTheme } from './hooks/useTheme';
 
 interface ChatTurn {
@@ -300,11 +301,20 @@ export default function App() {
                 ))}
               </div>
             ) : null}
+            <VoiceControls
+              draft={draft}
+              onDraft={setDraft}
+              onAutoSend={(value) => void submit(value)}
+              spokenText={
+                [...turns].reverse().find((turn) => turn.answer)?.answer?.answerText ?? null
+              }
+            />
             <div className="composer-box">
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 placeholder="e.g. Which branches have the highest rejection rate?"
+                aria-label="Question"
                 maxLength={500}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {

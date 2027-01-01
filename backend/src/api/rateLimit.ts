@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
+import { classifyConversation } from '../nlu/conversation.js';
 import { sendFailure } from './errors.js';
 
 interface Bucket {
@@ -67,7 +68,9 @@ export function rateLimitAsk(req: Request, res: Response, next: NextFunction): v
     dailyTokens = 0;
     dailyReset = nextUtcMidnight();
   }
-  if (dailyTokens >= config.dailyTokenBudget) {
+  const question = typeof req.body?.question === 'string' ? req.body.question : '';
+  const conversational = classifyConversation(question) !== null;
+  if (!conversational && dailyTokens >= config.dailyTokenBudget) {
     res.setHeader('Retry-After', '3600');
     sendFailure(
       res,

@@ -528,6 +528,29 @@ th {
   font-size: 0.85rem;
 }
 
+.voice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.voice-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.voice-btn,
+.voice-bar select,
+.voice-bar input {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .skeleton {
   display: grid;
   gap: 8px;

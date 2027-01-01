@@ -306,7 +306,7 @@ function choosePresentations(
 
   let defaultPresentation: PresentationKind = 'table';
   if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {
-    defaultPresentation = spec.dimensions.length === 0 ? 'kpi' : 'bar';
+    defaultPresentation = 'kpi';
   } else if (chart?.kind === 'line') {
     defaultPresentation = 'line';
   } else if (chart?.kind === 'bar') {

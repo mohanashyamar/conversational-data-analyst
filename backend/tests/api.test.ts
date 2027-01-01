@@ -54,6 +54,7 @@ describe('API', () => {
       .send({ question: 'Compare retail and SME onboarding volumes.' });
     expect(response.body.data.status).toBe('answered');
     expect(response.body.data.kpis.length).toBe(2);
+    expect(response.body.data.defaultPresentation).toBe('kpi');
     expect(response.body.data.answerText).toMatch(/Retail/);
     expect(response.body.data.answerText).toMatch(/SME/);
   });

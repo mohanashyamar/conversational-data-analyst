@@ -2,6 +2,7 @@ import type { AnalystAnswer, ConversationTurn } from '@cda/shared';
 import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
+import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
@@ -13,8 +14,8 @@ const cache = new TtlCache<AnalystAnswer>();
 
 function cacheKey(question: string, history: ConversationTurn[]): string {
   const previous = history
-    .slice(-3)
-    .map((turn) => turn.question.trim().toLowerCase())
+    .slice(-6)
+    .map((turn) => `${turn.question.trim().toLowerCase()}::${JSON.stringify(turn.spec ?? null)}`)
     .join('|');
   return `${question.trim().toLowerCase().replace(/\s+/g, ' ')}::${previous}`;
 }
@@ -29,13 +30,27 @@ export async function answerQuestion(
     return { answer: hit, cached: true };
   }
 
-  const interpretation = await analyst.interpret(
-    question,
-    {
-      knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
-      knownCities: [...CITY_CATALOG],
-    },
-    history,
+  const interpretation = await Promise.race([
+    analyst.interpret(
+      question,
+      {
+        knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+        knownCities: [...CITY_CATALOG],
+      },
+      history,
+    ),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
+    }),
+  ]).catch(
+    (): Interpretation => ({
+      kind: 'unsupported',
+      confidence: 0,
+      templateId: null,
+      spec: null,
+      rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
+      suggestions: [],
+    }),
   );
 
   const providerFields = {

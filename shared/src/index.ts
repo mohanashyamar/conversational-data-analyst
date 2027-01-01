@@ -232,6 +232,8 @@ export interface HealthPayload {
   database: 'ready' | 'missing';
   aiProvider: string;
   aiProviders?: string[];
+  availableProviders?: string[];
+  commit?: string;
 }
 
 export const EXAMPLE_QUESTIONS: SuggestionItem[] = [

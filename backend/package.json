@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "seed": "tsx src/db/seed.ts",
     "test": "vitest run",
+    "eval": "tsx src/eval/runEval.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

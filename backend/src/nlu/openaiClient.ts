@@ -153,10 +153,11 @@ export class OpenAiCompatibleClient implements ChatClient {
     const label = this.options.providerLabel ?? 'LLM';
     let response = await postChatCompletions(this.options, messages, true);
     if (response.status === 429) {
-      for (const delayMs of [400, 1200]) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const retryAfter = Number(response.headers.get('retry-after') ?? '');
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
+      if (waitMs > 0 && waitMs <= 2000) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
         response = await postChatCompletions(this.options, messages, true);
-        if (response.status !== 429) break;
       }
     }
     if (!response.ok && response.status === 400) {

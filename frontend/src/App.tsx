@@ -281,7 +281,8 @@ export default function App() {
               </button>
             </div>
             <p className="hint">
-              Enter to send · Shift+Enter for a new line · Questions stay on this device
+              Enter to send · Shift+Enter for a new line · Questions are sent to the configured AI
+              provider
             </p>
           </form>
         </main>

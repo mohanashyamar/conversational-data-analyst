@@ -276,6 +276,14 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 - Add observability (request ids are already returned), contract tests, and CI for lint/typecheck/test.
 - Serve the built frontend from the API or a CDN, and run migrations instead of a local seed script.
 
+## Live evaluation
+
+`npm run eval` is opt-in and is not run in CI. Set `RUN_LIVE_EVAL=1` plus the provider keys, then run `npm run eval`. The held-out questions and reference SQL live in `backend/src/eval/questions.ts`. This README does not publish an accuracy number until that live run has actually been executed with keys.
+
+## Deployment
+
+The root `Dockerfile` builds the frontend and backend into one image, serves both on port 8080, and runs as a non-root user. `deploy/docker-compose.prod.yml` adds a restart policy. See `deploy/AWS_EC2_CLOUDFLARE.md` for an EC2 plus Cloudflare Tunnel deployment.
+
 ## AI development tools
 
 This repository was built with AI assistance via Cursor / Grok Build (Grok 4.7). The candidate directed the architecture: React + Node + TypeScript, SQLite for a self-contained demo, a mocked-but-swappable analyst, and the safe-query design (NL → typed spec → allow-list → parameterized read-only SQL). Later AI-assisted work added real Grok and OpenAI-compatible adapters plus a more robust mock interpreter; every path still refuses to execute model-authored SQL. The assignment asked for a disclosure of tools used and which decisions were personal; the safe-query boundary and the refusal to execute model-authored SQL remain the core design choices.

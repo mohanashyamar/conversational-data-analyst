@@ -121,3 +121,23 @@ export function createAnalyst(): Analyst {
 export function configuredProviderNames(): string[] {
   return config.aiProviders;
 }
+
+export function availableProviderNames(): string[] {
+  const available: string[] = [];
+  for (const provider of config.aiProviders) {
+    if (provider === 'mock') {
+      available.push('mock');
+      continue;
+    }
+    if ((provider === 'groq' || provider === 'openai-compatible') && config.llmApiKey) {
+      available.push(provider);
+    } else if (provider === 'gemini' && config.geminiApiKey) {
+      available.push(provider);
+    } else if (provider === 'openrouter' && config.openrouterApiKey) {
+      available.push(provider);
+    } else if (provider === 'grok' && config.xaiApiKey) {
+      available.push(provider);
+    }
+  }
+  return available.length > 0 ? available : ['mock'];
+}

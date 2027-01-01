@@ -8,6 +8,8 @@ import {
   type Interpretation,
 } from './types.js';
 
+const cooldowns = new Map<string, number>();
+
 export class ChainAnalyst implements Analyst {
   readonly name = 'chain';
 
@@ -26,7 +28,17 @@ export class ChainAnalyst implements Analyst {
     history: ConversationTurn[] = [],
   ): Promise<Interpretation> {
     const failures: string[] = [];
+    const deadline = Date.now() + 22_000;
     for (const provider of this.providers) {
+      if (Date.now() > deadline) {
+        failures.push('deadline');
+        break;
+      }
+      const cooled = cooldowns.get(provider.name) ?? 0;
+      if (cooled > Date.now()) {
+        failures.push(`${provider.name}: cooling down`);
+        continue;
+      }
       try {
         const result = await provider.interpret(question, context, history);
         if (result.kind === 'unsafe' && result.rationale.toLowerCase().includes('unusable')) {
@@ -42,6 +54,9 @@ export class ChainAnalyst implements Analyst {
           error: message,
           retryable: error instanceof AnalystProviderError ? error.retryable : true,
         });
+        if (/429|rate/i.test(message)) {
+          cooldowns.set(provider.name, Date.now() + 15_000);
+        }
       }
     }
 

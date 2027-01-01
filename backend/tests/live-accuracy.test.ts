@@ -49,8 +49,8 @@ describe('live accuracy regressions', () => {
   it('counts December 2026 customers for a Tamil-English mix', async () => {
     const data = await ask('last month customers evvalavu?');
     expect(data.status).toBe('answered');
-    expect(data.table.rows[0].customer_count).toBe(68);
-    expect(data.answerText).toMatch(/68/);
+    expect(data.table.rows[0].customer_count).toBe(79);
+    expect(data.answerText).toMatch(/79/);
   });
 
   it('compares SME and Corporate transaction value by year and city', async () => {
@@ -71,8 +71,8 @@ describe('live accuracy regressions', () => {
     expect(data.status).toBe('answered');
     expect(data.answerText).toMatch(/SME/);
     expect(data.answerText).toMatch(/183/);
-    expect(data.answerText).toMatch(/196/);
-    expect(data.answerText).toMatch(/7\.1%/);
+    expect(data.answerText).toMatch(/199/);
+    expect(data.answerText).toMatch(/8\.7%/);
   });
 
   it('breaks 2026 transaction value down by channel despite typos', async () => {

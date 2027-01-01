@@ -178,7 +178,10 @@ export function correctTypos(text: string): string {
 
 export function expandSynonyms(text: string): string {
   return correctTypos(text)
-    .replace(/\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b/g, 'onboarding applications')
+    .replace(
+      /\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b/g,
+      'onboarding applications',
+    )
     .replace(/\bkyc\b/g, 'kyc')
     .replace(/\bclients?\b/g, 'customers')
     .replace(/\baccounts?\b/g, 'customers')

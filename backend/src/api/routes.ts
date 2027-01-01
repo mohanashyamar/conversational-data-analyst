@@ -3,7 +3,7 @@ import type { ApiSuccess, HealthPayload, SuggestionItem } from '@cda/shared';
 import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { config } from '../config.js';
 import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
-import { configuredProviderNames } from '../nlu/createAnalyst.js';
+import { availableProviderNames, configuredProviderNames } from '../nlu/createAnalyst.js';
 import { answerQuestion } from '../pipeline/answerQuestion.js';
 import { validateQuerySpec } from '../query/validateSpec.js';
 import { requestIdOf } from './errors.js';
@@ -18,6 +18,8 @@ apiRouter.get('/health', (_req, res) => {
     database: ready ? 'ready' : 'missing',
     aiProvider: config.aiProvider,
     aiProviders: configuredProviderNames(),
+    availableProviders: availableProviderNames(),
+    commit: config.commitSha,
   };
   const body: ApiSuccess<HealthPayload> = {
     success: true,
@@ -25,6 +27,14 @@ apiRouter.get('/health', (_req, res) => {
     meta: { requestId: requestIdOf(res) },
   };
   res.status(ready ? 200 : 503).json(body);
+});
+
+apiRouter.get('/version', (_req, res) => {
+  res.json({
+    success: true,
+    data: { commit: config.commitSha },
+    meta: { requestId: requestIdOf(res) },
+  });
 });
 
 apiRouter.get('/suggestions', (_req, res) => {

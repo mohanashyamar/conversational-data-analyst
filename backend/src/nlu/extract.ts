@@ -58,6 +58,7 @@ const NUMBER_WORDS: Record<string, number> = {
 export function normalizeQuestion(question: string): string {
   return question
     .toLowerCase()
+    .replace(/['’]s\b/g, '')
     .replace(/['’]/g, '')
     .replace(/(\d),(\d)/g, '$1$2')
     .replace(/[^\p{L}\p{M}\p{N}%.\s-]/gu, ' ')
@@ -129,12 +130,16 @@ function padDay(day: string): string {
   return day.padStart(2, '0');
 }
 
-function parseLooseDate(fragment: string, endOfPeriod: boolean): string | null {
+function parseLooseDate(
+  fragment: string,
+  endOfPeriod: boolean,
+  fallbackYear?: string | null,
+): string | null {
   const iso = fragment.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
   if (iso?.[1]) return iso[1];
 
   const yearMatch = fragment.match(/(?<!-)(?<!\d)(2025|2026)\b/);
-  const year = yearMatch?.[1] ?? null;
+  const year = yearMatch?.[1] ?? fallbackYear ?? null;
   if (!year) return null;
 
   const dayMonth = fragment.match(
@@ -177,10 +182,13 @@ function extractDateRange(text: string): { dateFrom: string | null; dateTo: stri
     return { dateFrom: isoRange[1], dateTo: isoRange[2] };
   }
 
-  const loose = text.match(/\b(?:from|between)\s+(.+?)\s+(?:to|and|until|through)\s+(.+)$/);
+  const loose = text.match(
+    /\b(?:from|between)\s+(.+?)\s+(?:to|and|until|through|till|tak|varai)\s+(.+)$/,
+  );
+  const sentenceYear = text.match(/(?<!-)(?<!\d)(2025|2026)\b/)?.[1] ?? null;
   if (loose?.[1] && loose[2]) {
-    const dateFrom = parseLooseDate(loose[1], false);
-    const dateTo = parseLooseDate(loose[2], true);
+    const dateFrom = parseLooseDate(loose[1], false, sentenceYear);
+    const dateTo = parseLooseDate(loose[2], true, sentenceYear);
     if (dateFrom && dateTo) {
       return { dateFrom, dateTo };
     }
@@ -205,7 +213,7 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   if (ranged) return ranged;
 
   const monthRange = text.match(
-    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b\s+(?:to|se|through|until|-)\s+\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
+    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b\s+(?:to|and|se|through|until|till|-)\s+\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
   );
   const rangeYear = text.match(/(?<!-)(?<!\d)(2025|2026)\b/)?.[1];
   if (monthRange?.[1] && monthRange[2] && rangeYear) {

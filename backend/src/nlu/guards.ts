@@ -269,7 +269,7 @@ export function questionGuardMessage(question: string): string | null {
 
   const unknownPlace = findUnknownPlace(question);
   if (unknownPlace) {
-    return `I do not have data for “${unknownPlace}”. Valid cities are Mumbai, Delhi, Bengaluru, Hyderabad, Chennai, Pune, Kolkata, Ahmedabad, and Jaipur.`;
+    return `${unknownPlace} isn't in the data; available cities are Mumbai, Delhi, Bengaluru, Hyderabad, Chennai, Pune, Kolkata, Ahmedabad, and Jaipur.`;
   }
 
   const invalidTopN = findInvalidTopN(question);

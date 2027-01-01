@@ -399,7 +399,10 @@ export function handleGracefully(
   const rewritten = rewriteEntities(question);
   const effective = rewritten.question;
   const text = expandSynonyms(normalizeQuestion(effective));
-  const notes = rewritten.notes;
+  const notes = [...new Set(rewritten.notes)];
+  if (/\bbig ones\b|\blarge ones\b|\bbig transactions\b/.test(text)) {
+    notes.push('I took big ones to mean the largest transactions by amount.');
+  }
 
   if (/\bdoing badly\b|\bdoing poorly\b|\bperforming badly\b|\bunderperforming\b/.test(text)) {
     return {
@@ -460,7 +463,26 @@ export function handleGracefully(
     };
   }
 
+  const unknownEarly = unknownNamedPlace(effective);
   const year = outOfRangeYear(effective);
+  if (unknownEarly) {
+    const yearNote = year
+      ? ` This dataset covers 2025-01-01 to 2026-12-31. “${year}” is outside that range.`
+      : '';
+    return {
+      question: effective,
+      notes,
+      block: {
+        status: 'unsupported',
+        message: `${unknownEarly} isn't in the data; available cities are ${VALID_CITIES}.${yearNote}`,
+        suggestions: [
+          'How many customers are booked at branches in Mumbai?',
+          'How many customers are booked at branches in Pune?',
+        ],
+        interpretedAs: interpretLine({ blocked: `${unknownEarly} isn't in the data` }),
+      },
+    };
+  }
   if (year) {
     const closest = Number(year) < 2025 ? '2025' : '2026';
     return {

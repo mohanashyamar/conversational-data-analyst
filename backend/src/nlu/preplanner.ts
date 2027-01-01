@@ -71,6 +71,14 @@ export function preplanQuestion(
   if (history.length > 0) return null;
   const text = textOf(question);
   if (COMPLEX.test(text) || COMPLEX.test(question)) return null;
+  if (
+    /\b(between|through|until|till|from|quarter|h1|h2|20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december|month|year)\b/.test(
+      text,
+    ) ||
+    /\b(big ones|large ones|vague)\b/.test(text)
+  ) {
+    return null;
+  }
 
   const dataset = datasetOf(text);
   if (!dataset) return null;
@@ -95,6 +103,7 @@ export function preplanQuestion(
     measures: [measure],
     filters,
   });
+  if (spec.filters.length > 1) return null;
   if (spec.dimensions.length > 0 || spec.measures.length !== 1) return null;
   if (missingConstraints(question, spec).length > 0) return null;
   if (!fullyConsumed(question, spec)) return null;

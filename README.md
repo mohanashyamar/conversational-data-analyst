@@ -1,5 +1,15 @@
 # Conversational Data Analyst
 
+## Quick start (Docker)
+
+```bash
+docker compose up --build
+```
+
+Open [http://localhost:8080](http://localhost:8080). The API is on [http://localhost:4000](http://localhost:4000). This works with no API key: the default provider is the mock analyst, and the SQLite database is seeded automatically on first start.
+
+To enable a live LLM, pass the provider and key through the environment, for example `AI_PROVIDER=openai-compatible LLM_API_KEY=... docker compose up --build` or `AI_PROVIDER=grok XAI_API_KEY=... docker compose up --build`.
+
 A full-stack app for asking banking questions in natural language and receiving answers from a structured SQLite database. Built for the Manuh Technologies AI Engineer screening assignment.
 
 The four assignment questions work out of the box:
@@ -10,6 +20,8 @@ The four assignment questions work out of the box:
 - Show the top five customers by transaction value.
 
 ## Setup
+
+The npm path below is the local development quickstart. Docker users can skip it and use the command at the top of this file.
 
 Requirements: Node.js 20+ and npm.
 

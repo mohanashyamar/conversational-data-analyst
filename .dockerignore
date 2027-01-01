@@ -1,0 +1,16 @@
+.git
+.gitignore
+.cursor
+**/.DS_Store
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+**/.vite
+**/.cache
+backend/data
+.env
+.env.*
+!.env.example
+README.md
+**/*.md

@@ -1,0 +1,163 @@
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatClient {
+  complete(messages: ChatMessage[]): Promise<string>;
+}
+
+export type FetchLike = (
+  input: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+) => Promise<Response>;
+
+export interface OpenAiCompatibleClientOptions {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+  providerLabel?: string;
+  fetchImpl?: FetchLike;
+}
+
+interface ChatCompletionsResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }> | null;
+    };
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
+export class LlmRequestError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'model' | 'auth' | 'network' | 'other',
+  ) {
+    super(message);
+    this.name = 'LlmRequestError';
+  }
+}
+
+export function chatCompletionsUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+}
+
+export function classifyLlmFailure(status: number, body: string): LlmRequestError['kind'] {
+  const text = body.toLowerCase();
+  if (status === 401 || status === 403) return 'auth';
+  if (
+    status === 404 ||
+    (/model/.test(text) &&
+      /(not found|does not exist|invalid|decommissioned|deprecated|unknown model|no such model)/.test(
+        text,
+      ))
+  ) {
+    return 'model';
+  }
+  return 'other';
+}
+
+function readContent(
+  content: string | Array<{ type?: string; text?: string }> | null | undefined,
+): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+async function postChatCompletions(
+  options: OpenAiCompatibleClientOptions,
+  messages: ChatMessage[],
+  jsonMode: boolean,
+): Promise<Response> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${options.apiKey}`,
+  };
+
+  const body: Record<string, unknown> = {
+    model: options.model,
+    temperature: 0,
+    max_tokens: 1200,
+    messages,
+  };
+  if (jsonMode) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  try {
+    return await fetchImpl(chatCompletionsUrl(options.baseUrl), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'network error';
+    throw new LlmRequestError(`LLM request failed: ${message}`, 'network');
+  }
+}
+
+/**
+ * Shared OpenAI-compatible chat-completions client.
+ * Works with xAI Grok, Groq, and any other host that implements
+ * POST {baseUrl}/chat/completions.
+ */
+export class OpenAiCompatibleClient implements ChatClient {
+  constructor(private readonly options: OpenAiCompatibleClientOptions) {}
+
+  async complete(messages: ChatMessage[]): Promise<string> {
+    const label = this.options.providerLabel ?? 'LLM';
+    let response = await postChatCompletions(this.options, messages, true);
+    if (!response.ok && response.status === 400) {
+      const preview = await response.text();
+      if (/response_format|json_object|json mode/i.test(preview)) {
+        response = await postChatCompletions(this.options, messages, false);
+      } else {
+        throw new LlmRequestError(
+          `${label} request failed (${response.status}): ${preview.slice(0, 240)}`,
+          classifyLlmFailure(response.status, preview),
+        );
+      }
+    }
+
+    const raw = await response.text();
+    if (!response.ok) {
+      throw new LlmRequestError(
+        `${label} request failed (${response.status}): ${raw.slice(0, 240)}`,
+        classifyLlmFailure(response.status, raw),
+      );
+    }
+
+    let payload: ChatCompletionsResponse;
+    try {
+      payload = JSON.parse(raw) as ChatCompletionsResponse;
+    } catch {
+      throw new LlmRequestError(`${label} returned a non-JSON chat completion.`, 'other');
+    }
+
+    const content = readContent(payload.choices?.[0]?.message?.content);
+    if (content.trim() === '') {
+      throw new LlmRequestError(
+        payload.error?.message ?? `${label} returned an empty completion.`,
+        'other',
+      );
+    }
+    return content;
+  }
+}

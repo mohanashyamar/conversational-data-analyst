@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveXaiApiKey } from '../src/config.js';
+import { DEFAULT_GROK_MODEL, resolveXaiApiKey } from '../src/config.js';
 import { GrokAnalyst, parseModelOutput } from '../src/nlu/grokAnalyst.js';
 import { xaiChatCompletionsUrl, type GrokClient } from '../src/nlu/grokClient.js';
 import { compileQuery } from '../src/query/builder.js';
@@ -38,6 +38,7 @@ describe('Grok analyst', () => {
     expect(xaiChatCompletionsUrl('https://api.x.ai/v1')).toBe(
       'https://api.x.ai/v1/chat/completions',
     );
+    expect(DEFAULT_GROK_MODEL).toBe('grok-4-latest');
   });
 
   it('reads XAI_API_KEY and accepts GROK_API_KEY as an alias', () => {

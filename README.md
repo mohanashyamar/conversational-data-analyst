@@ -36,7 +36,7 @@ No API key is required. The default AI provider is a deterministic mock (`AI_PRO
 
 ## AI modes
 
-The app has two interpreters behind the same `Analyst` interface. Both must return a typed `QuerySpec`. Neither is allowed to emit SQL that gets executed.
+The app has three interpreters behind the same `Analyst` interface: mock, xAI Grok, and a generic OpenAI-compatible provider. Every path must return a typed `QuerySpec`. None of them is allowed to emit SQL that gets executed.
 
 ### Mock (default, no key)
 
@@ -51,9 +51,31 @@ The app has two interpreters behind the same `Analyst` interface. Both must retu
 
 If confidence is low, the mock path does not guess. It returns the closest supported questions.
 
-### Grok (optional, needs an xAI API key)
+Real providers share one code path: base URL + model + API key → chat completions → strict JSON `QuerySpec` (never SQL) → allow-list validation → parameterized read-only `SELECT`. JSON parsing strips code fences, extracts the first balanced object, and validates before use.
 
-The real model path talks to the **xAI Grok API**. That API is OpenAI-compatible: the adapter posts to `{base URL}/chat/completions`.
+If a real provider is selected without a key, or the configured model is rejected by the host, the API logs a warning and falls back to the mock interpreter instead of crashing.
+
+### Free Groq option (`AI_PROVIDER=openai-compatible`)
+
+Groq has a free tier and does not require a credit card. Create a key at [console.groq.com](https://console.groq.com). The API is OpenAI-compatible at `https://api.groq.com/openai/v1`.
+
+`llama-3.3-70b-versatile` was deprecated for Groq free and developer tiers on 16 August 2026. The current free-tier replacement is `openai/gpt-oss-120b`. Override `LLM_MODEL` if your key can call a different model.
+
+1. Create a free key at [console.groq.com](https://console.groq.com).
+2. Put these values in `.env`:
+
+```bash
+AI_PROVIDER=openai-compatible
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-120b
+LLM_API_KEY=<free groq key>
+```
+
+3. Restart the API (`npm run dev`).
+
+`GROQ_API_KEY` is accepted as an alias for `LLM_API_KEY`. The same `openai-compatible` mode works with any other host that implements `POST {LLM_BASE_URL}/chat/completions`.
+
+### Grok (optional, needs an xAI API key)
 
 1. Create an API key at [console.x.ai](https://console.x.ai).
 2. Put these values in `.env`:
@@ -62,14 +84,14 @@ The real model path talks to the **xAI Grok API**. That API is OpenAI-compatible
 AI_PROVIDER=grok
 XAI_API_KEY=xai-...
 XAI_BASE_URL=https://api.x.ai/v1
-XAI_MODEL=grok-4.7
+XAI_MODEL=grok-4-latest
 ```
 
 3. Restart the API (`npm run dev`).
 
-`XAI_BASE_URL` defaults to `https://api.x.ai/v1`. `XAI_MODEL` defaults to `grok-4.7` and can be overridden with another Grok model id. `GROK_API_KEY` is accepted as an alias for `XAI_API_KEY`. Mock mode needs none of these.
+`XAI_BASE_URL` defaults to `https://api.x.ai/v1`. `XAI_MODEL` defaults to the documented alias `grok-4-latest` and can be overridden. `GROK_API_KEY` is accepted as an alias for `XAI_API_KEY`.
 
-The adapter sends the question plus the allow-listed schema. Grok must return JSON (`dataset`, `measures`, `dimensions`, `filters`, optional `timeGrain`, `topN`, and `sort`). That JSON is coerced onto the existing `QuerySpec`, validated with the same allow-list as the mock path, and compiled into a parameterized `SELECT` on the read-only database.
+The adapter sends the question plus the allow-listed schema. The model must return JSON (`dataset`, `measures`, `dimensions`, `filters`, optional `timeGrain`, `topN`, and `sort`). That JSON is coerced onto the existing `QuerySpec`, validated with the same allow-list as the mock path, and compiled into a parameterized `SELECT` on the read-only database.
 
 Malformed, oversized, SQL-shaped, or off-allow-list model output is rejected. Raw AI SQL is never executed.
 
@@ -82,9 +104,9 @@ flowchart LR
   UI[React chat UI] -->|POST /api/ask| API[Express API]
   API --> NLU[Analyst interface]
   NLU --> Mock[MockAnalyst]
-  NLU --> Grok[GrokAnalyst]
+  NLU --> LLM[OpenAI-compatible adapter]
   Mock --> Spec[Typed QuerySpec]
-  Grok --> Spec
+  LLM --> Spec
   Spec --> Guard[Allow-list + zod]
   Guard --> Builder[Parameterized SQL builder]
   Builder --> DB[(SQLite read-only)]
@@ -96,7 +118,7 @@ flowchart LR
 conversational-data-analyst/
   shared/          Shared TypeScript contracts
   backend/
-    src/nlu/       NL interpretation (mock + xAI Grok)
+    src/nlu/       NL interpretation (mock + Grok + OpenAI-compatible)
     src/query/     Spec validation, SQL builder, executor, cache
     src/security/  Table/column/value allow-lists
     src/db/        Schema, seed, read-only connection
@@ -127,7 +149,7 @@ This is a deliberate control, not an accident of the mock.
 - Raw SQL typed into the chat (`SELECT * FROM customers`, `DROP TABLE …`) is classified as unsafe and is not executed.
 - Request bodies are size-limited; CORS is restricted to the configured origin.
 
-The Grok adapter uses that same contract. It prompts the model for `QuerySpec` JSON only. `parseModelInterpretation` validates the payload. If Grok returns SQL, unknown tables/columns/values, or a spec that fails schema checks, the request is rejected and nothing is executed.
+The Grok and OpenAI-compatible adapters use that same contract. They prompt the model for `QuerySpec` JSON only. `parseModelInterpretation` validates the payload. If the model returns SQL, unknown tables/columns/values, or a spec that fails schema checks, the request is rejected and nothing is executed.
 
 ## Data
 
@@ -148,20 +170,20 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 
 - Chat-style UI with suggested questions, session history, light/dark mode, and loading states
 - Natural-language questions, including synonyms, date ranges, time grains, and filters (segment, branch, year, top-N)
-- Optional xAI Grok mode that still returns only a validated `QuerySpec`
+- Optional xAI Grok and free Groq / OpenAI-compatible modes that still return only a validated `QuerySpec`
 - Dataset selection, allow-listed query construction, and parameterized execution
 - Text answers, tables, KPI cards, bar charts, and line charts, with view toggles
 - Copy answer, CSV, JSON, and chart image
 - “How I answered this” panel: tables, template, row count, filters, SQL preview
 - Graceful handling of unsupported questions, raw SQL, validation errors, and a missing database
 - Structured `{ success, data/error, meta }` API envelope
-- Automated tests for allow-list rejection, example questions, mock phrasing, mocked Grok JSON, SQL blocking, and UI result views
+- Automated tests for allow-list rejection, example questions, mock phrasing, mocked Grok and OpenAI-compatible HTTP, SQL blocking, and UI result views
 
 ## Assumptions
 
 - Sample data is synthetic and denominated in INR.
 - The mock analyst covers the assignment questions plus a catalog of related banking analyses. It is broader than a keyword matcher, and it is still not a general LLM.
-- The Grok adapter trusts the model only as a `QuerySpec` planner. The allow-list, not the model, decides what can run.
+- Real LLM adapters trust the model only as a `QuerySpec` planner. The allow-list, not the model, decides what can run.
 - “This year” maps to 2026 and “last year” to 2025, matching the seeded window.
 - A single local user is enough for the screening exercise; there is no authentication.
 
@@ -169,6 +191,7 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 
 - The mock interpreter is rule-based. Very unusual phrasing can still fall through to the unsupported path, which now suggests the closest supported question.
 - Grok mode needs network access to `https://api.x.ai/v1` and a valid `XAI_API_KEY`.
+- Groq / OpenAI-compatible mode needs network access to the configured base URL and a valid `LLM_API_KEY`.
 - Chart image copy depends on the browser Clipboard API and may fail in restricted contexts.
 - There is no write path, user accounts, or multi-tenant isolation.
 - Query caching is in-memory and per process.
@@ -176,7 +199,7 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 ## Productionising
 
 - Replace SQLite with PostgreSQL, keep the same allow-listed query builder, and use a read-only role.
-- Keep the Grok adapter constrained to JSON `QuerySpec` output; add retries and audit logs of compiled template ids.
+- Keep the real LLM adapters constrained to JSON `QuerySpec` output; add retries and audit logs of compiled template ids.
 - Add authn/authz, audit logs of asked questions and compiled template ids, and rate limiting.
 - Move secrets to a vault; keep `.env` out of source control.
 - Add observability (request ids are already returned), contract tests, and CI for lint/typecheck/test.
@@ -184,7 +207,7 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 
 ## AI development tools
 
-This repository was built with AI assistance via Cursor / Grok Build (Grok 4.7). The candidate directed the architecture: React + Node + TypeScript, SQLite for a self-contained demo, a mocked-but-swappable analyst, and the safe-query design (NL → typed spec → allow-list → parameterized read-only SQL). Later AI-assisted work added a real xAI Grok adapter and a more robust mock interpreter; both still refuse to execute model-authored SQL. The assignment asked for a disclosure of tools used and which decisions were personal; the safe-query boundary and the refusal to execute model-authored SQL remain the core design choices.
+This repository was built with AI assistance via Cursor / Grok Build (Grok 4.7). The candidate directed the architecture: React + Node + TypeScript, SQLite for a self-contained demo, a mocked-but-swappable analyst, and the safe-query design (NL → typed spec → allow-list → parameterized read-only SQL). Later AI-assisted work added real Grok and OpenAI-compatible adapters plus a more robust mock interpreter; every path still refuses to execute model-authored SQL. The assignment asked for a disclosure of tools used and which decisions were personal; the safe-query boundary and the refusal to execute model-authored SQL remain the core design choices.
 
 ## Usage walkthrough
 

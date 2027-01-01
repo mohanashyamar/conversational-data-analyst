@@ -12,6 +12,7 @@ import type {
   TableSpec,
   ValueFormat,
 } from '@cda/shared';
+import { containsPlaceholder } from '../nlu/normalizeCompletion.js';
 import type { CompiledQuery } from '../query/builder.js';
 import type { QueryRow } from '../query/executor.js';
 import {
@@ -620,7 +621,11 @@ export function presentAnswer(args: {
   const kpis = buildKpis(args.spec, args.rows);
   const { presentations, defaultPresentation } = choosePresentations(args.spec, kpis, chart);
   let answerText = buildAnswerText(args.question, args.spec, args.rows, args.totalCount);
-  if (!answerNumbersMatchResults(answerText, args.rows, args.spec, args.totalCount)) {
+  if (
+    containsPlaceholder(answerText) ||
+    containsPlaceholder(args.interpretation) ||
+    !answerNumbersMatchResults(answerText, args.rows, args.spec, args.totalCount)
+  ) {
     answerText = templatedAnswer(args.spec, args.rows, args.totalCount);
   }
 
@@ -639,7 +644,9 @@ export function presentAnswer(args: {
       ...(args.totalCount !== undefined ? { totalCount: args.totalCount } : {}),
       filters: describeFilters(args.spec),
       confidence: args.confidence,
-      interpretation: args.interpretation,
+      interpretation: containsPlaceholder(args.interpretation)
+        ? 'Mapped the question to an allow-listed query and answered from the executed rows.'
+        : args.interpretation,
       sqlPreview: bindSqlPreview(args.compiled.sql, args.compiled.params),
     },
     suggestions: args.followUps ?? [],

@@ -2,6 +2,9 @@ import type { AiProviderId } from '@cda/shared';
 import { config, type ConfiguredProvider } from '../config.js';
 import { logger } from '../logger.js';
 import { ChainAnalyst } from './chainAnalyst.js';
+import { listConfiguredModels } from './registry.js';
+import { RotatingAnalyst } from './rotatingAnalyst.js';
+import { isQualified } from './qualification.js';
 import { LlmAnalyst } from './llmAnalyst.js';
 import { MockAnalyst } from './mockAnalyst.js';
 import type { Analyst } from './types.js';
@@ -115,6 +118,8 @@ export function createAnalystFromProviders(
 }
 
 export function createAnalyst(): Analyst {
+  const models = listConfiguredModels().filter((model) => isQualified(model.provider, model.model));
+  if (models.length > 0) return new RotatingAnalyst(models, new MockAnalyst());
   return createAnalystFromProviders(config.aiProviders);
 }
 

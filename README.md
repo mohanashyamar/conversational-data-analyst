@@ -282,6 +282,25 @@ Asha can greet you, say thanks, and explain what this app can answer. Pure conve
 
 The composer has a microphone button when the browser supports the Web Speech API. Choose English (India), Tamil, or Hindi, edit the transcript, or turn on auto-send. Read aloud speaks only the answer summary. If speech is unavailable, the mic stays disabled and typing still works.
 
+## Free AI services
+
+Live planning rotates across configured OpenAI-compatible services. A service is used only when its key is present. `npm run qualify` checks a 12-question golden set and writes `backend/data/qualified-models.json`. With `QUALIFIED_ONLY=true`, only qualified models rotate after that file exists.
+
+| Service               | Key                                | Where to get it                       | Limits used by the rotator                                                                       |
+| --------------------- | ---------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Groq                  | `GROQ_API_KEY` or `LLM_API_KEY`    | https://console.groq.com              | Per-model; `openai/gpt-oss-120b` is treated as 100 requests/day on the free cap observed in eval |
+| OpenRouter            | `OPENROUTER_API_KEY`               | https://openrouter.ai/settings/keys   | Free models, about 20 RPM / 50 RPD                                                               |
+| Cerebras              | `CEREBRAS_API_KEY`                 | https://cloud.cerebras.ai             | About 5 RPM                                                                                      |
+| Gemini                | `GEMINI_API_KEY`                   | https://aistudio.google.com/apikey    | About 10 RPM / 250 RPD                                                                           |
+| Mistral               | `MISTRAL_API_KEY`                  | https://console.mistral.ai            | Conservative 10 RPM / 100 RPD                                                                    |
+| GitHub Models         | `GITHUB_MODELS_TOKEN`              | https://github.com/marketplace/models | About 10 RPM / 50 RPD                                                                            |
+| Cloudflare Workers AI | `CF_ACCOUNT_ID` and `CF_API_TOKEN` | https://dash.cloudflare.com           | About 20 RPM / 200 RPD                                                                           |
+| NVIDIA NIM            | `NVIDIA_API_KEY`                   | https://build.nvidia.com              | About 20 RPM / 200 RPD                                                                           |
+| SambaNova             | `SAMBANOVA_API_KEY`                | https://cloud.sambanova.ai            | 20 RPM / 20 RPD                                                                                  |
+| xAI                   | `XAI_API_KEY`                      | https://console.x.ai                  | Conservative 10 RPM / 100 RPD                                                                    |
+
+`GET /api/health/providers` lists each model with enabled, qualified, remaining quota, cooldown, and last error. No secrets are returned.
+
 ## Live evaluation
 
 `npm run eval` is opt-in and is not run in CI. Set `RUN_LIVE_EVAL=1` plus the provider keys, then run `npm run eval`. The held-out questions and reference SQL live in `backend/src/eval/questions.ts`. This README does not publish an accuracy number until that live run has actually been executed with keys.

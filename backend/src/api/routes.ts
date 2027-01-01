@@ -4,12 +4,41 @@ import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { config } from '../config.js';
 import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
 import { availableProviderNames, configuredProviderNames } from '../nlu/createAnalyst.js';
+import { getLedgerEntry } from '../nlu/ledger.js';
+import { readQualifications } from '../nlu/qualification.js';
+import { listConfiguredModels, providerCatalog } from '../nlu/registry.js';
+import { remainingQuota } from '../nlu/rotation.js';
 import { answerQuestion } from '../pipeline/answerQuestion.js';
 import { validateQuerySpec } from '../query/validateSpec.js';
 import { requestIdOf } from './errors.js';
 import { askBodySchema } from './validation.js';
 
 export const apiRouter = Router();
+
+function providerHealth() {
+  const configured = listConfiguredModels();
+  const qualifications = readQualifications();
+  return providerCatalog().map((provider) => ({
+    provider: provider.id,
+    label: provider.label,
+    keyEnv: provider.keyEnv,
+    models: provider.models.map((model) => {
+      const live = configured.find((item) => item.provider === provider.id && item.model === model);
+      const entry = live ? getLedgerEntry(provider.id, model) : null;
+      const qualification = qualifications.find(
+        (item) => item.provider === provider.id && item.model === model,
+      );
+      return {
+        model,
+        enabled: Boolean(live),
+        qualified: qualification?.qualified ?? false,
+        remainingQuota: live ? remainingQuota(live) : 0,
+        cooldownUntil: entry?.cooldownUntil ?? 0,
+        lastError: entry?.lastError ?? null,
+      };
+    }),
+  }));
+}
 
 apiRouter.get('/health', (_req, res) => {
   const ready = databaseFileExists();
@@ -27,6 +56,14 @@ apiRouter.get('/health', (_req, res) => {
     meta: { requestId: requestIdOf(res) },
   };
   res.status(ready ? 200 : 503).json(body);
+});
+
+apiRouter.get('/health/providers', (_req, res) => {
+  res.json({
+    success: true,
+    data: providerHealth(),
+    meta: { requestId: requestIdOf(res) },
+  });
 });
 
 apiRouter.get('/version', (_req, res) => {

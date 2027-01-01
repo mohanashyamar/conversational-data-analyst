@@ -28,6 +28,8 @@ export interface OpenAiCompatibleClientOptions {
   extraHeaders?: Record<string, string>;
   providerLabel?: string;
   fetchImpl?: FetchLike;
+  jsonSchema?: boolean;
+  onRateLimit?: (headers: Headers) => void;
 }
 
 interface ChatCompletionsResponse {
@@ -115,13 +117,19 @@ async function postChatCompletions(
   const body: Record<string, unknown> = {
     model: options.model,
     temperature: 0,
+    top_p: 1,
     max_tokens: options.maxTokens ?? 4096,
     messages,
   };
   if (options.fallbackModels && options.fallbackModels.length > 0) {
     body.models = options.fallbackModels.filter((model) => model !== options.model);
   }
-  if (jsonMode) {
+  if (jsonMode && options.jsonSchema) {
+    body.response_format = {
+      type: 'json_schema',
+      json_schema: { name: 'analyst_interpretation', strict: true, schema: { type: 'object' } },
+    };
+  } else if (jsonMode) {
     body.response_format = { type: 'json_object' };
   }
   if (options.reasoningEffort) {
@@ -152,6 +160,7 @@ export class OpenAiCompatibleClient implements ChatClient {
   async complete(messages: ChatMessage[]): Promise<string> {
     const label = this.options.providerLabel ?? 'LLM';
     let response = await postChatCompletions(this.options, messages, true);
+    this.options.onRateLimit?.(response.headers);
     if (response.status === 429) {
       const retryAfter = Number(response.headers.get('retry-after') ?? '');
       const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;

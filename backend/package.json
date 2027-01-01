@@ -10,6 +10,7 @@
     "seed": "tsx src/db/seed.ts",
     "test": "vitest run",
     "eval": "tsx src/eval/runEval.ts",
+    "qualify": "tsx src/eval/qualify.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

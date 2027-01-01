@@ -5,6 +5,7 @@ import { validateQuerySpec } from '../query/validateSpec.js';
 import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.js';
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
+import { containsPlaceholder, normalizeCompletionText } from './normalizeCompletion.js';
 import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
 import { MockAnalyst } from './mockAnalyst.js';
 import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
@@ -83,7 +84,7 @@ function extractBalancedObject(text: string): string | null {
 }
 
 export function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  const trimmed = normalizeCompletionText(raw);
   if (trimmed.length === 0) {
     throw new QuerySecurityError('Model output was empty.');
   }
@@ -292,6 +293,7 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
   ) {
     return fallback;
   }
+  if (containsPlaceholder(text)) return fallback;
   return text;
 }
 

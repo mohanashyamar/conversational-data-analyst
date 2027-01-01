@@ -82,7 +82,11 @@ export function classifyConversation(question: string): ConversationMatch | null
   const lower = text.toLowerCase();
 
   if (SECRET_REQUEST.test(text) || OFF_TOPIC.test(text)) {
-    if (hasDataIntent(text) && !SECRET_REQUEST.test(text) && !/\bweather|news|joke|election\b/i.test(text)) {
+    if (
+      hasDataIntent(text) &&
+      !SECRET_REQUEST.test(text) &&
+      !/\bweather|news|joke|election\b/i.test(text)
+    ) {
       return null;
     }
     return {

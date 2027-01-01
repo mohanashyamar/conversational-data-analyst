@@ -53,7 +53,6 @@ export function VoiceControls({ draft, onDraft, onAutoSend, spokenText }: VoiceC
     speak(spokenText, lang);
   }, [readAloud, spokenText, lang, synthesisSupported]);
 
-
   function startListening(): void {
     setVoiceError(null);
     const Ctor =

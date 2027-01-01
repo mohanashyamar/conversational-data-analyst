@@ -49,7 +49,11 @@ export function capabilitySuggestions(): string[] {
 }
 
 export function metaGuidance(question: string): string | null {
-  if (/\b(how many|how much|show|list|count|customers?|branches?|applications?|transactions?|sme|retail|corporate)\b/i.test(question)) {
+  if (
+    /\b(how many|how much|show|list|count|customers?|branches?|applications?|transactions?|sme|retail|corporate)\b/i.test(
+      question,
+    )
+  ) {
     return null;
   }
   const text = question

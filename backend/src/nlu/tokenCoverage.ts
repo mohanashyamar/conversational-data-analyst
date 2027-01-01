@@ -20,7 +20,9 @@ last this previous same first second six half
 group grouped order descending ascending
 percentage percent share
 grows fastest growth
-why now then
+why now then that
+decision decided approval disbursal disbursed
+submission submitted applied
 q1 q2 q3 q4
 january february march april may june july august september october november december
 jan feb mar apr jun jul aug sep oct nov dec

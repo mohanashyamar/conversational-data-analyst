@@ -358,6 +358,48 @@ const SPECS: Record<string, QuerySpec> = {
     ],
     limit: 50,
   },
+  'How many approved applications in Q3 2026 grouped by decision month?': {
+    dataset: 'onboarding',
+    dimensions: ['month'],
+    measures: ['approved_count'],
+    filters: [
+      { field: 'status', op: 'eq', value: 'approved' },
+      { field: 'date', op: 'gte', value: '2026-07-01' },
+      { field: 'date', op: 'lte', value: '2026-09-30' },
+    ],
+    dateField: 'decided',
+    orderBy: { dimension: 'month', direction: 'asc' },
+  },
+  'How many active corporate customers are in Pune, and what percentage of all Pune customers is that?':
+    {
+      dataset: 'customers',
+      dimensions: [],
+      measures: ['customer_count'],
+      filters: [
+        { field: 'segment', op: 'eq', value: 'Corporate' },
+        { field: 'status', op: 'eq', value: 'Active' },
+        { field: 'city', op: 'eq', value: 'Pune' },
+      ],
+      shareOf: { filters: [{ field: 'city', op: 'eq', value: 'Pune' }] },
+    },
+  'What percentage of applications were rejected in 2026?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['rejection_rate', 'rejected_count', 'application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+  'What is the average transaction value for SME customers in the West region?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['avg_transaction_value'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'SME' },
+      { field: 'region', op: 'eq', value: 'West' },
+    ],
+  },
   'SME rejections for address mismatch in the South region last quarter': {
     dataset: 'onboarding',
     dimensions: [],

@@ -4,7 +4,12 @@ import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { classifyConversation } from '../nlu/conversation.js';
 import { preplanQuestion } from '../nlu/preplanner.js';
-import { alignMeasureIntent, missingConstraints } from '../nlu/constraints.js';
+import {
+  alignMeasureIntent,
+  applyDetectedConstraints,
+  missingConstraints,
+} from '../nlu/constraints.js';
+import { alignPlan, dateFieldNote } from '../nlu/alignPlan.js';
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
 import { questionGuardMessage } from '../nlu/guards.js';
 import type { Interpretation } from '../nlu/types.js';
@@ -111,7 +116,10 @@ export async function answerQuestion(
     const answer = presentNonQuery({
       question,
       status: 'clarify',
-      message: interpretation.rationale,
+      message: sanitizePlannerText(
+        interpretation.rationale,
+        'That question could match more than one analysis. Pick the interpretation you meant.',
+      ),
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
       ...(interpretation.candidates ? { candidates: interpretation.candidates } : {}),
@@ -122,23 +130,31 @@ export async function answerQuestion(
   }
 
   if (interpretation.kind === 'query' && interpretation.spec) {
-    const aligned = alignMeasureIntent(question, interpretation.spec);
+    const aligned = alignPlan(
+      question,
+      applyDetectedConstraints(question, alignMeasureIntent(question, interpretation.spec)),
+    );
     interpretation = {
       ...interpretation,
       spec: aligned,
     };
     const missing = missingConstraints(question, aligned);
     if (missing.length > 0) {
-      const answer = presentNonQuery({
-        question,
-        status: 'unsupported',
-        message: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
-        suggestions: interpretation.suggestions,
-        confidence: 0,
-        ...providerFields,
-      });
-      cache.set(key, answer);
-      return { answer, cached: false };
+      const repaired = applyDetectedConstraints(question, aligned);
+      if (missingConstraints(question, repaired).length === 0) {
+        interpretation = { ...interpretation, spec: repaired };
+      } else {
+        const answer = presentNonQuery({
+          question,
+          status: 'unsupported',
+          message: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
+          suggestions: interpretation.suggestions,
+          confidence: 0,
+          ...providerFields,
+        });
+        cache.set(key, answer);
+        return { answer, cached: false };
+      }
     }
   }
 
@@ -249,6 +265,10 @@ export async function answerQuestion(
       const measure = interpretation.spec.measures[0];
       const total = rows.reduce((sum, row) => sum + Number(row[measure] ?? 0), 0);
       answer.answerText = `There were ${total} in total. ${answer.answerText}`;
+    }
+    const dateNote = dateFieldNote(question, interpretation.spec);
+    if (dateNote && !answer.answerText.includes(dateNote.replace(/\.$/, ''))) {
+      answer.answerText = `${answer.answerText} ${dateNote}`;
     }
     if (interpretation.spec.shareOf) {
       const shareSpec = {

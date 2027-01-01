@@ -194,4 +194,35 @@ export const STRICT_CASES: EvalCase[] = [
     sql: `SELECT COUNT(*) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'atm' AND t.txn_type = 'debit' AND t.amount > 100000 AND b.city = 'Kolkata' AND t.occurred_at >= '2026-07-01' AND t.occurred_at <= '2026-09-30'`,
     kind: 'answer',
   },
+  {
+    id: 'decision-month-q3',
+    question: 'How many approved applications in Q3 2026 grouped by decision month?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications WHERE status = 'approved' AND decided_at >= '2026-07-01' AND decided_at <= '2026-09-30'`,
+    kind: 'answer',
+  },
+  {
+    id: 'pune-corporate-share',
+    question:
+      'How many active corporate customers are in Pune, and what percentage of all Pune customers is that?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE c.segment = 'Corporate' AND c.status = 'Active' AND b.city = 'Pune'`,
+    kind: 'answer',
+  },
+  {
+    id: 'rejected-percentage-2026',
+    question: 'What percentage of applications were rejected in 2026?',
+    sql: `SELECT ROUND(100.0 * SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) / SUM(CASE WHEN status IN ('approved', 'rejected') THEN 1 ELSE 0 END), 2) AS n FROM onboarding_applications WHERE submitted_at >= '2026-01-01' AND submitted_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'west-sme-average',
+    question: 'What is the average transaction value for SME customers in the West region?',
+    sql: `SELECT ROUND(AVG(t.amount), 2) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE c.segment = 'SME' AND b.region = 'West'`,
+    kind: 'answer',
+  },
+  {
+    id: 'credit-score',
+    question: 'What is the average credit score by branch?',
+    sql: '',
+    kind: 'refuse',
+  },
 ];

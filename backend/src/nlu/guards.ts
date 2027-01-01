@@ -212,7 +212,21 @@ export function looksLikeWriteRequest(question: string): boolean {
   return /^(please\s+)?(insert|update|delete|drop|alter|truncate|overwrite)\b/.test(text.trim());
 }
 
+export function findUnavailableMetric(question: string): string | null {
+  const text = normalizeQuestion(question);
+  if (/\bcredit scores?\b|\bcibil\b/.test(text) && !/\bcredit policy\b/.test(text)) {
+    return 'This dataset does not include credit scores. It contains customers, branches, onboarding applications, and transactions for 2025-2026. Try “What is the average transaction value by branch?” instead.';
+  }
+  if (/\b(salary|income|age|gender)\b/.test(text)) {
+    return 'This dataset does not include salary, income, age, or gender. It contains customers, branches, onboarding applications, and transactions for 2025-2026. Try a customer count or transaction-value question instead.';
+  }
+  return null;
+}
+
 export function questionGuardMessage(question: string): string | null {
+  const unavailable = findUnavailableMetric(question);
+  if (unavailable) return unavailable;
+
   const unknownPlace = findUnknownPlace(question);
   if (unknownPlace) {
     return `I do not have data for “${unknownPlace}”. Ask about one of the known branches or cities, or try a suggested question.`;

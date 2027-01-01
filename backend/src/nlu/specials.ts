@@ -213,7 +213,11 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
     };
   }
 
-  if (/\baverage transaction\b/.test(text) && /\bcustomer/.test(text)) {
+  if (
+    /\baverage transaction\b/.test(text) &&
+    /\bcustomer/.test(text) &&
+    /\btop\b|\bhighest\b|\brank|\b\d\b/.test(text)
+  ) {
     return {
       templateId: 'top_avg_customers',
       confidence: 0.93,
@@ -229,7 +233,10 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
     };
   }
 
-  if (/\bdecided\b|\bdecision month\b/.test(text) && /\bapprov/.test(text)) {
+  if (
+    /\bdecid(?:e|ed|ing)?\b|\bdecision\b|\bapproval date\b|\bdisburs/.test(text) &&
+    /\bapprov/.test(text)
+  ) {
     return {
       templateId: 'approved_by_decision_month',
       confidence: 0.93,

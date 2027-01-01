@@ -27,7 +27,7 @@ export function detectConstraints(question: string): DetectedConstraint[] {
   for (const branch of entities.branches) found.push({ kind: 'branch', value: branch });
   for (const segment of entities.segments) found.push({ kind: 'segment', value: segment });
   const rateQuestion =
-    /\brate\b|\brejects most\b|\brejected most\b|\brejection rate\b|\bapproval rate\b|\bmost apps\b/.test(
+    /\brate\b|\bpercent(?:age)?\b|\brejects most\b|\brejected most\b|\brejection rate\b|\bapproval rate\b|\bmost apps\b/.test(
       text,
     );
   if (!rateQuestion) {
@@ -83,7 +83,12 @@ export function alignMeasureIntent(question: string, spec: QuerySpec): QuerySpec
   if (countIntent && !valueIntent) {
     return { ...spec, measures: ['transaction_count'] };
   }
-  if (valueIntent && !countIntent && spec.measures.includes('transaction_value') === false) {
+  if (
+    valueIntent &&
+    !countIntent &&
+    !/\baverage\b|\bavg\b/.test(text) &&
+    spec.measures.includes('transaction_value') === false
+  ) {
     return { ...spec, measures: ['transaction_value', ...spec.measures] };
   }
   return spec;
@@ -98,14 +103,6 @@ function filterValues(spec: QuerySpec, field: QueryFilter['field']): string[] {
 }
 
 function coversDate(spec: QuerySpec, value: string, edge: 'from' | 'to'): boolean {
-  if (
-    spec.dimensions.includes('year') ||
-    spec.dimensions.includes('month') ||
-    spec.dimensions.includes('quarter')
-  ) {
-    const dates = spec.filters.filter((filter) => filter.field === 'date');
-    if (dates.length === 0) return true;
-  }
   return spec.filters.some((filter) => {
     if (filter.field !== 'date' || typeof filter.value !== 'string') return false;
     if (edge === 'from') return filter.op === 'gte' && filter.value <= value;
@@ -136,8 +133,16 @@ export function missingConstraints(question: string, spec: QuerySpec): DetectedC
     }
     if (constraint.kind === 'status') {
       const values = filterValues(spec, 'status').map((value) => value.toLowerCase());
+      const implied =
+        (constraint.value.toLowerCase() === 'rejected' &&
+          (spec.measures.includes('rejected_count') || spec.measures.includes('rejection_rate'))) ||
+        (constraint.value.toLowerCase() === 'approved' &&
+          (spec.measures.includes('approved_count') || spec.measures.includes('approval_rate'))) ||
+        (constraint.value.toLowerCase() === 'pending' && spec.measures.includes('pending_count'));
       return (
-        !values.includes(constraint.value.toLowerCase()) && !spec.dimensions.includes('status')
+        !implied &&
+        !values.includes(constraint.value.toLowerCase()) &&
+        !spec.dimensions.includes('status')
       );
     }
     if (constraint.kind === 'region')

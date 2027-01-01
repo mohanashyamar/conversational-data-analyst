@@ -183,6 +183,14 @@ function coerceSpec(input: unknown): unknown {
   if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
   if (typeof record.topN !== 'undefined') record.topN = coerceNumber(record.topN);
 
+  if (typeof record.dateField === 'string') {
+    const dateField = record.dateField.trim().toLowerCase();
+    record.dateField = /decid|decision|approv|disburs/.test(dateField)
+      ? 'decided'
+      : /submit|application/.test(dateField)
+        ? 'submitted'
+        : dateField;
+  }
   if (typeof record.dateFrom === 'string' || typeof record.dateTo === 'string') {
     const filters = Array.isArray(record.filters) ? [...record.filters] : [];
     if (typeof record.dateFrom === 'string') {
@@ -291,7 +299,12 @@ function coerceSpec(input: unknown): unknown {
 
 export function sanitizePlannerText(value: unknown, fallback: string): string {
   if (typeof value !== 'string' || value.trim() === '') return fallback;
-  const text = value.trim();
+  const text = value
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .trim();
+  if (text === '') return fallback;
   if (
     /^(the user asked|the user wants|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,

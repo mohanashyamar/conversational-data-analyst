@@ -658,9 +658,11 @@ export function presentAnswer(args: {
       ...(args.totalCount !== undefined ? { totalCount: args.totalCount } : {}),
       filters: describeFilters(args.spec),
       confidence: args.confidence,
-      interpretation: containsPlaceholder(args.interpretation)
-        ? 'Mapped the question to an allow-listed query and answered from the executed rows.'
-        : args.interpretation,
+      interpretation:
+        containsPlaceholder(args.interpretation) ||
+        /\b(chain of thought|wait, let me|<think>)\b/i.test(args.interpretation)
+          ? 'Mapped the question to an allow-listed query and answered from the executed rows.'
+          : args.interpretation,
       sqlPreview: bindSqlPreview(args.compiled.sql, args.compiled.params),
     },
     suggestions: args.followUps ?? [],

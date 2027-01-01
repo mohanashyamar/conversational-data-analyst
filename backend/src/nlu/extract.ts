@@ -178,9 +178,13 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   const ranged = extractDateRange(text);
   if (ranged) return ranged;
 
+  const years = [...text.matchAll(/(?<!-)(?<!\d)(2025|2026)\b/g)].map((match) => match[1]);
   const yearMatch = text.match(/(?<!-)(?<!\d)(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;
   const quarterMatch = text.match(/\bq([1-4])\b/) ?? text.match(/\bquarter\s*([1-4])\b/);
+  if (years.includes('2025') && years.includes('2026') && !quarterMatch?.[1]) {
+    return { dateFrom: '2025-01-01', dateTo: '2026-12-31' };
+  }
   if (year && quarterMatch?.[1]) {
     return quarterRange(year, Number(quarterMatch[1]));
   }

@@ -93,12 +93,19 @@ function readContent(
 export function extractCompletionText(payload: ChatCompletionsResponse): string {
   const choice = payload.choices?.[0];
   const message = choice?.message;
-  const content = readContent(message?.content);
-  if (content.trim() !== '') return content;
+  const content = readContent(message?.content)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .trim();
+  if (content !== '') return content;
   const reasoning =
     (typeof message?.reasoning === 'string' ? message.reasoning : '') ||
     (typeof message?.reasoning_content === 'string' ? message.reasoning_content : '');
-  const trimmed = reasoning.trim();
+  const trimmed = reasoning
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .trim();
   return trimmed.includes('{') ? trimmed : '';
 }
 

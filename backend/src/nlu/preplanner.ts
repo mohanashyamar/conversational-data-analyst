@@ -8,6 +8,7 @@ import type { Interpretation } from './types.js';
 import { applyDetectedConstraints, missingConstraints } from './constraints.js';
 import { fullyConsumed } from './tokenCoverage.js';
 import { alignMeasureIntent } from './constraints.js';
+import { alignPlan } from './alignPlan.js';
 
 function textOf(question: string): string {
   return expandSynonyms(normalizeQuestion(question));
@@ -64,9 +65,9 @@ function covered(question: string, interpretation: Interpretation | null): Inter
   if (!interpretation || interpretation.kind !== 'query' || !interpretation.spec)
     return interpretation;
   if (!interpretation.templateId || !OWNED_TEMPLATES.has(interpretation.templateId)) return null;
-  const spec = alignMeasureIntent(
+  const spec = alignPlan(
     question,
-    applyDetectedConstraints(question, interpretation.spec),
+    alignMeasureIntent(question, applyDetectedConstraints(question, interpretation.spec)),
   );
   if (missingConstraints(question, spec).length > 0) return null;
   if (!fullyConsumed(question, spec)) return null;
@@ -328,7 +329,7 @@ function genericConstraintPlan(question: string): Interpretation | null {
   const wantsApplications = /\bapplication|onboarding|reject/.test(text);
   if (!wantsValue && !wantsCustomers && !wantsApplications) return null;
   if (
-    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b/.test(
+    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b|\bpercent(?:age)?\b|\bgroup/.test(
       text,
     ) === false
   ) {
@@ -351,14 +352,30 @@ function genericConstraintPlan(question: string): Interpretation | null {
           : (['transaction_value'] as const)
       : dataset === 'customers'
         ? (['customer_count'] as const)
-        : /\breject/.test(text)
-          ? (['rejected_count'] as const)
-          : (['application_count'] as const);
+        : /\bpercent(?:age)?\b|\brate\b/.test(text) && /\breject/.test(text)
+          ? (['rejection_rate', 'rejected_count', 'application_count'] as const)
+          : /\bpercent(?:age)?\b|\brate\b/.test(text) && /\bapprov/.test(text)
+            ? (['approval_rate', 'approved_count', 'application_count'] as const)
+            : /\breject/.test(text)
+              ? (['rejected_count'] as const)
+              : /\bapprov/.test(text)
+                ? (['approved_count'] as const)
+                : (['application_count'] as const);
+
+  const dimensions =
+    /\bby month\b|\bgrouped by\b.*\bmonth\b|\bmonth of\b|\bdecision month\b|\bapproval date\b/.test(
+      text,
+    )
+      ? (['month'] as const)
+      : [];
 
   return queryInterpretation('constraint_plan', 'Applied every detected constraint.', {
     dataset,
-    dimensions: [],
+    dimensions: [...dimensions],
     measures: [...measures],
     filters: [],
+    ...(dimensions.length > 0
+      ? { orderBy: { dimension: 'month' as const, direction: 'asc' as const } }
+      : {}),
   });
 }

@@ -464,19 +464,25 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
   }
 
   if (record.kind === 'unsupported' || record.kind === 'unsafe') {
-    return {
-      kind: record.kind,
-      confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
-      templateId: null,
-      spec: null,
-      rationale: sanitizePlannerText(
-        record.rationale,
-        record.kind === 'unsafe'
-          ? 'The model output was classified as unsafe.'
-          : 'The question could not be mapped to a supported analysis.',
-      ),
-      suggestions: fallbackSuggestions,
-    };
+    const questionIsUnsafe =
+      looksLikeSql(question) ||
+      looksLikeWriteRequest(question) ||
+      looksLikePromptInjection(question);
+    if (record.kind === 'unsafe' && !questionIsUnsafe && (record.spec || record.sql)) {
+      record.kind = 'query';
+    } else {
+      return {
+        kind: record.kind === 'unsafe' && !questionIsUnsafe ? 'unsupported' : record.kind,
+        confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
+        templateId: null,
+        spec: null,
+        rationale: sanitizePlannerText(
+          record.rationale,
+          'I could not map that question to this dataset.',
+        ),
+        suggestions: fallbackSuggestions,
+      };
+    }
   }
 
   const specSource =
@@ -550,6 +556,11 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
     suggestions: [],
   };
   if (assumptions.length > 0) interpretation.assumptions = assumptions;
+  if (Array.isArray(record.removed)) {
+    interpretation.removed = record.removed.filter(
+      (item): item is string => typeof item === 'string',
+    );
+  }
   return interpretation;
 }
 

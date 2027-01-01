@@ -18,6 +18,7 @@ export interface Interpretation {
   candidates?: ClarificationCandidate[];
   followUps?: string[];
   sql?: string;
+  removed?: string[];
   provider?: AiProviderId;
   providerLabel?: string;
 }

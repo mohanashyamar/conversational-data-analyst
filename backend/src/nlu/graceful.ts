@@ -285,7 +285,10 @@ export function interpretLine(parts: {
   return `Interpreted as: ${bits.join(' · ')}`;
 }
 
-export function handleGracefully(question: string): GracefulResult {
+export function handleGracefully(
+  question: string,
+  history: Array<{ question: string; spec?: unknown }> = [],
+): GracefulResult {
   const rewritten = rewriteEntities(question);
   const effective = rewritten.question;
   const text = expandSynonyms(normalizeQuestion(effective));
@@ -523,7 +526,13 @@ export function handleGracefully(question: string): GracefulResult {
     };
   }
 
+  const activeFollowUp =
+    history.some((turn) => turn.spec) &&
+    (text.split(/\s+/).filter(Boolean).length <= 12 ||
+      /\b(those|that|them|same|what about|and for|why|break|now)\b/.test(text) ||
+      /அத|என்ன|क्या|उन/.test(effective));
   const nonsense =
+    !activeFollowUp &&
     !hasDataIntent(effective) &&
     !hasDataIntent(text) &&
     !/\b(hi|hello|hey|thanks|thank you|help|bye|vanakkam|namaste)\b/i.test(effective) &&

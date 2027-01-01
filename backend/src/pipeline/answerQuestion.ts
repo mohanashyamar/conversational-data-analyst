@@ -10,7 +10,12 @@ import { logger } from '../logger.js';
 import { alignDateField, alignPlan, repairOrderBy } from '../nlu/alignPlan.js';
 import { alignMeasureIntent, applyDetectedConstraints, remapDataset } from '../nlu/constraints.js';
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
-import { questionGuardMessage } from '../nlu/guards.js';
+import {
+  looksLikePromptInjection,
+  looksLikeWriteRequest,
+  questionGuardMessage,
+} from '../nlu/guards.js';
+import { looksLikeSql } from '../nlu/extract.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
 import {
@@ -161,7 +166,7 @@ export async function answerQuestion(
   const hit = cache.get(key);
   if (hit) return { answer: hit, cached: true };
 
-  const graceful = handleGracefully(question);
+  const graceful = handleGracefully(question, history);
   if (graceful.block) {
     const answer = presentNonQuery({
       question,
@@ -263,18 +268,31 @@ export async function answerQuestion(
 
   if (
     (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) &&
-    interpretation.kind !== 'unsafe' &&
     interpretation.kind !== 'chat' &&
-    (/\band\b/.test(effective) || /\bpercentage change\b|\bpercent change\b/.test(effective))
+    (interpretation.kind === 'unsafe' ||
+      /\band\b|\baur\b|और|மற்றும்/.test(effective) ||
+      /\bpercentage change\b|\bpercent change\b|சதவீத|प्रतिशत/.test(effective))
   ) {
     interpretation = await currentAnalyst().interpret(
-      `${effective}\nAnswer every part of this question. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,
+      `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,
       {
         knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
         knownCities: [...CITY_CATALOG],
       },
       history,
     );
+    if (
+      interpretation.kind === 'unsafe' &&
+      !looksLikeSql(effective) &&
+      !looksLikeWriteRequest(effective) &&
+      !looksLikePromptInjection(effective)
+    ) {
+      interpretation = {
+        ...interpretation,
+        kind: 'unsupported',
+        rationale: 'I could not map that question to this dataset.',
+      };
+    }
   }
 
   if (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) {
@@ -390,6 +408,7 @@ export async function answerQuestion(
           ),
         ),
         history,
+        interpretation.removed ?? [],
       ),
     };
     if (!interpretation.spec) {

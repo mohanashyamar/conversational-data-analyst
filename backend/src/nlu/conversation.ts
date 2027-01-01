@@ -14,7 +14,8 @@ export interface ConversationMatch {
 const DATA_INTENT =
   /\b(how many|how much|show|list|count|total|average|avg|rate|top|compare|customers?|branches?|applications?|transactions?|rejection|approval|sme|retail|corporate|segment|channel|pending|approved|rejected|onboard|debit|credit|lakh|crore)\b/i;
 
-const FOLLOW_UP = /\b(now show|and for|only|instead|why|second one|same for|what about|filter)\b/i;
+const FOLLOW_UP =
+  /\b(now show|and for|only|instead|why|second one|same for|what about|filter|those|break|region)\b|அத|என்ன|क्या|उन/i;
 
 const OFF_TOPIC =
   /\b(weather|rain|forecast|news|headline|politic|election|president|prime minister|write (me )?(a |some )?(code|python|javascript|program)|debug this|personal advice|relationship advice|medical advice|tell me a joke|joke|hdfc|icici|sbi|axis bank|other compan)/i;

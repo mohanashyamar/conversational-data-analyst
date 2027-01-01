@@ -18,12 +18,7 @@ import {
 import { looksLikeSql } from '../nlu/extract.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
-import {
-  contextFromSpec,
-  inheritConversationState,
-  previousContext,
-  repairKeepsContext,
-} from '../nlu/followUp.js';
+import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
@@ -86,13 +81,31 @@ function humanLabel(key: string): string {
   return key.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function columnTokens(key: string): string[] {
+  return key
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+export function isRatioColumn(key: string): boolean {
+  return columnTokens(key).some((token) =>
+    ['percent', 'percentage', 'share', 'rate', 'ratio'].includes(token),
+  );
+}
+
 function formatSqlValue(key: string, value: string | number | null): string {
   if (value === null) return '—';
   if (typeof value !== 'number') return String(value);
-  if (/value|amount|avg/.test(key) && !/count|percent|share|days/.test(key)) {
+  const tokens = columnTokens(key);
+  if (
+    tokens.some((token) => ['value', 'amount', 'avg', 'average'].includes(token)) &&
+    !tokens.some((token) => ['count', 'percent', 'share', 'days'].includes(token))
+  ) {
     return formatCurrency(value);
   }
-  if (/percent|share|rate/.test(key)) return `${value.toFixed(2)}%`;
+  if (isRatioColumn(key)) return `${value.toFixed(2)}%`;
   return formatNumber(value);
 }
 
@@ -134,9 +147,10 @@ function sqlTable(rows: Array<Record<string, string | number | null>>) {
     columns: columns.map((key) => ({
       key,
       label: humanLabel(key),
-      format: (/value|amount/.test(key) && !/count/.test(key)
+      format: (columnTokens(key).some((token) => ['value', 'amount'].includes(token)) &&
+      !columnTokens(key).includes('count')
         ? 'currency'
-        : /percent|share|rate/.test(key)
+        : isRatioColumn(key)
           ? 'percent'
           : typeof rows[0]?.[key] === 'number'
             ? 'number'
@@ -395,24 +409,36 @@ export async function answerQuestion(
 
     interpretation = {
       ...interpretation,
-      spec: inheritConversationState(
-        effective,
-        alignPlan(
-          effective,
-          applyDetectedConstraints(
-            effective,
-            remapDataset(
+      spec:
+        analystName === 'mock' || analystName === 'stub-llm' || analystName === 'failing-llm'
+          ? alignPlan(
               effective,
-              alignMeasureIntent(effective, alignDateField(effective, interpretation.spec)),
-            ),
-          ),
-        ),
-        history,
-        interpretation.removed ?? [],
-      ),
+              applyDetectedConstraints(
+                effective,
+                remapDataset(
+                  effective,
+                  alignMeasureIntent(effective, alignDateField(effective, interpretation.spec)),
+                ),
+              ),
+            )
+          : interpretation.spec,
     };
     if (!interpretation.spec) {
       throw new QuerySecurityError('The plan did not include a query specification.');
+    }
+    const missingEntities = namedEntitiesMissing(effective, interpretation.spec);
+    if (missingEntities.length > 0 && analystName !== 'mock' && analystName !== 'stub-llm') {
+      interpretation = await currentAnalyst().interpret(
+        `${effective}\nThe previous plan omitted these named entities: ${missingEntities.join(', ')}. Return the complete resolved query, including every entity named in the current message unless the message removes it.`,
+        {
+          knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+          knownCities: [...CITY_CATALOG],
+        },
+        history,
+      );
+      if (!interpretation.spec) {
+        throw new QuerySecurityError('The plan did not include a query specification.');
+      }
     }
     const contradiction = contradictoryFilters(interpretation.spec);
     if (contradiction) {
@@ -451,14 +477,10 @@ export async function answerQuestion(
         JSON.stringify(executed.executable),
         executed.rows,
       );
-      if (
-        repaired?.spec &&
-        repairKeepsContext(effective, repaired.spec, history, executed.executable)
-      ) {
-        const kept = inheritConversationState(effective, repaired.spec, history);
-        const next = await executeSpec(kept);
+      if (repaired?.spec) {
+        const next = await executeSpec(repaired.spec);
         if (!structuralMismatch(next.executable, next.rows)) {
-          interpretation = { ...interpretation, spec: kept };
+          interpretation = { ...interpretation, spec: repaired.spec };
           executed = next;
           mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
         }

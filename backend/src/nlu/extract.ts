@@ -301,26 +301,31 @@ function extractTimeGrain(text: string): TimeGrain | null {
 export function extractEntities(question: string): ExtractedEntities {
   const text = expandSynonyms(normalizeQuestion(question));
   const segments = new Set<CustomerSegment>();
+  const hasToken = (alias: string) =>
+    new RegExp(
+      `(?:^|[^\\p{L}\\p{N}])${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`,
+      'u',
+    ).test(text);
   for (const [alias, segment] of Object.entries(SEGMENT_ALIASES)) {
-    if (text.includes(alias)) {
+    if (hasToken(alias)) {
       segments.add(segment);
     }
   }
 
   const branches: string[] = [];
   for (const branch of BRANCH_CATALOG) {
-    if (branch.aliases.some((alias) => text.includes(alias))) {
+    if (branch.aliases.some((alias) => hasToken(alias))) {
       branches.push(branch.name);
     }
   }
 
   const cities = CITY_CATALOG.filter(
     (city) =>
-      text.includes(city.toLowerCase()) ||
-      (city === 'Bengaluru' && text.includes('bangalore')) ||
-      (city === 'Mumbai' && text.includes('bombay')) ||
-      (city === 'Chennai' && text.includes('madras')) ||
-      (city === 'Kolkata' && text.includes('calcutta')),
+      hasToken(city.toLowerCase()) ||
+      (city === 'Bengaluru' && hasToken('bangalore')) ||
+      (city === 'Mumbai' && hasToken('bombay')) ||
+      (city === 'Chennai' && hasToken('madras')) ||
+      (city === 'Kolkata' && hasToken('calcutta')),
   );
 
   const statuses: string[] = [];

@@ -173,6 +173,8 @@ function coerceSpec(input: unknown): unknown {
     throw new QuerySecurityError('Model output included malformed filters.');
   }
   if (record.orderBy === null) delete record.orderBy;
+  if (record.limit === null) delete record.limit;
+  if (record.offset === null) delete record.offset;
   if (record.shareOf === null || record.shareOf === undefined) delete record.shareOf;
   else if (Array.isArray(record.shareOf)) record.shareOf = { filters: record.shareOf };
   else if (

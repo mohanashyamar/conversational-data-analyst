@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { contradictoryFilters } from '../src/nlu/contradiction.js';
-import { inheritConversationState } from '../src/nlu/followUp.js';
+import { namedEntitiesMissing } from '../src/nlu/followUp.js';
 import { answerQuestion, clearAnswerCache } from '../src/pipeline/answerQuestion.js';
 import { databaseFileExists } from '../src/db/connection.js';
 import { compileQuery } from '../src/query/builder.js';
@@ -24,23 +24,14 @@ describe('v11 follow-ups, contradictions, and shares', () => {
         { field: 'date' as const, op: 'lte' as const, value: '2026-09-15' },
       ],
     };
-    const next = inheritConversationState(
-      'Only those at Pune FC Road, please.',
-      {
-        dataset: 'transactions',
-        dimensions: [],
-        measures: ['transaction_count'],
-        filters: [{ field: 'branch', op: 'eq', value: 'Pune FC Road' }],
-      },
-      [{ question: 'previous', spec: previous }],
-    );
-    expect(next.filters).toEqual(
-      expect.arrayContaining([
-        { field: 'status', op: 'eq', value: 'Dormant' },
-        { field: 'channel', op: 'eq', value: 'branch' },
-        { field: 'branch', op: 'eq', value: 'Pune FC Road' },
-      ]),
-    );
+    const complete = {
+      ...previous,
+      filters: [
+        ...previous.filters,
+        { field: 'branch' as const, op: 'eq' as const, value: 'Pune FC Road' },
+      ],
+    };
+    expect(namedEntitiesMissing('Only those at Pune FC Road, please.', complete)).toEqual([]);
   });
 
   it('treats a segment that is both included and excluded as a contradiction', () => {

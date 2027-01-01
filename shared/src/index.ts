@@ -111,6 +111,7 @@ export interface ConversationContext {
   dataset?: DatasetId;
   filters: QueryFilter[];
   measures: MeasureId[];
+  dimensions?: DimensionId[];
   dateField?: DateField;
   period?: { from?: string; to?: string };
 }

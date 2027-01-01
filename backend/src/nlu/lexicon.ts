@@ -185,6 +185,13 @@ export function correctTypos(text: string): string {
         return token;
       }
       const maxDistance = token.length >= 7 ? 2 : 1;
+      if (
+        /^(january|february|march|april|may|june|july|august|september|october|november|december|sunday|monday|tuesday|wednesday|thursday|friday|saturday|active|dormant|closed|pending|approved|rejected|retail|corporate|count|value|amount|average|total)$/.test(
+          token,
+        )
+      ) {
+        return token;
+      }
       let best: string | null = null;
       let bestDistance = maxDistance + 1;
       let ties = 0;

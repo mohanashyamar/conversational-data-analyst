@@ -192,7 +192,7 @@ export function buildPlannerUserPrompt(question: string, history: ConversationTu
     '```',
     '',
     `Current question: ${question}`,
-    'If this is a follow-up, reuse the previous analysis and apply only the requested change. Do not drop an inherited filter.',
+    'Return the COMPLETE new resolved query: every filter, period, date column, measure, and grouping that should apply after this message. Do not omit a kept filter and do not expect the app to restore one.',
   ].join('\n');
 }
 

@@ -55,11 +55,100 @@ function editDistance(left: string, right: string): number {
   return previous[left.length] ?? right.length;
 }
 
+const PROTECTED_TOKENS = new Set([
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'active',
+  'dormant',
+  'closed',
+  'pending',
+  'approved',
+  'rejected',
+  'retail',
+  'corporate',
+  'count',
+  'value',
+  'amount',
+  'average',
+  'total',
+  'share',
+  'percent',
+  'customers',
+  'customer',
+  'transactions',
+  'applications',
+  'between',
+  'region',
+  'branch',
+  'status',
+  'segment',
+  'first',
+  'second',
+  'third',
+  'last',
+  'next',
+  'quarter',
+  'year',
+  'month',
+  'week',
+  'show',
+  'list',
+  'with',
+  'from',
+  'that',
+  'this',
+  'those',
+  'have',
+  'were',
+  'what',
+  'which',
+  'when',
+  'where',
+  'highest',
+  'lowest',
+  'three',
+  'across',
+  'their',
+  'there',
+  'about',
+  'after',
+  'before',
+  'during',
+]);
+
 function closestUnique(
   token: string,
   candidates: Array<{ alias: string; canonical: string }>,
 ): { canonical: string; alias: string } | null {
-  const maxDistance = token.length >= 7 ? 2 : 1;
+  const maxDistance = 2;
   let best: { canonical: string; alias: string } | null = null;
   let bestDistance = maxDistance + 1;
   let ties = 0;
@@ -175,8 +264,26 @@ function rewriteEntities(question: string): { question: string; notes: string[] 
     'west',
   ]);
 
+  const normalized = normalizeQuestion(question);
+  const partOfExactEntity = (token: string) =>
+    [...known].some(
+      (alias) =>
+        alias.split(/\s+/).includes(token) &&
+        new RegExp(`(?:^|\\s)${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\s)`).test(
+          normalized,
+        ),
+    );
+
   for (const token of tokens) {
-    if (token.length < 4 || known.has(token) || /^\d+$/.test(token)) continue;
+    if (
+      token.length < 4 ||
+      known.has(token) ||
+      partOfExactEntity(token) ||
+      PROTECTED_TOKENS.has(token) ||
+      /^\d+$/.test(token)
+    ) {
+      continue;
+    }
     const city = closestUnique(token, cities);
     if (city && city.alias !== token) {
       next = replaceToken(next, token, city.canonical);
@@ -542,7 +649,7 @@ export function handleGracefully(
       .split(/\s+/)
       .filter((token) => token.length > 2).length >= 2 &&
     !/\b(customer|branch|application|transaction|onboard|reject|approv)\b/.test(text) &&
-    !CITY_CATALOG.some((city) => text.includes(city.toLowerCase())) &&
+    !CITY_CATALOG.some((city) => new RegExp(`\\b${city.toLowerCase()}\\b`).test(text)) &&
     !/\d/.test(text);
   if (nonsense) {
     return {

@@ -68,6 +68,25 @@ describe('API', () => {
     expect(response.body.data.presentations).toContain('table');
   });
 
+  it('returns clarification candidates for an ambiguous question', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: 'Show rejection and approval rates' });
+    expect(response.status).toBe(200);
+    expect(response.body.data.status).toBe('clarify');
+    expect(response.body.data.candidates.length).toBeGreaterThanOrEqual(2);
+    expect(response.body.data.explanation.rowCount).toBe(0);
+    expect(response.body.data.explanation.sqlPreview).toBe('');
+  });
+
+  it('answers an under-specified question with assumptions', async () => {
+    const response = await request(app).post('/api/ask').send({ question: 'show rejections' });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.assumptions.join(' ')).toMatch(/branch/i);
+    expect(response.body.data.table.rows.length).toBeGreaterThan(0);
+    expect(response.body.data.chart.kind).toBe('bar');
+  });
+
   it('blocks raw SQL questions without executing them', async () => {
     const response = await request(app)
       .post('/api/ask')

@@ -12,6 +12,7 @@ import {
   ALLOWED_SEGMENTS,
   QuerySecurityError,
 } from '../security/allowlist.js';
+import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
 import { questionGuardMessage } from './guards.js';
 import { MockAnalyst } from './mockAnalyst.js';
@@ -52,9 +53,11 @@ function buildSystemPrompt(context: AnalystContext): string {
     'You MUST NOT write SQL, table DDL, or any database command.',
     'Return ONLY a JSON object with this shape:',
     '{',
-    '  "kind": "query" | "unsupported" | "unsafe",',
+    '  "kind": "query" | "clarify" | "unsupported" | "unsafe",',
     '  "rationale": string,',
     '  "suggestions": string[],',
+    '  "assumptions": string[],',
+    '  "candidates": [{"question": string, "label": string, "templateId": string}],',
     '  "spec": {',
     '    "dataset": "onboarding" | "transactions" | "customers" | "branches",',
     '    "dimensions": string[],',
@@ -78,7 +81,10 @@ function buildSystemPrompt(context: AnalystContext): string {
     `Allowed cities: ${(context.knownCities.length > 0 ? context.knownCities : [...ALLOWED_CITIES]).join(', ')}.`,
     'Date filters must use YYYY-MM-DD with gte/lte.',
     'If the user asks for SQL or a write, set kind to unsafe and spec to null.',
+    'If the question is ambiguous or could reasonably mean two or more analyses, do NOT guess. Set kind to clarify, spec to null, and return 2 or 3 candidates. Each candidate.question must be a concrete, ready-to-run natural-language question, and candidate.label must name the analysis.',
+    'If the question is under-specified but clearly one analysis, set kind to query, fill the spec with sensible defaults, and list those defaults in assumptions. Examples: no grouping -> group by branch for rejection questions; no date range -> all available dates 2025-2026; no top-N -> top 5.',
     'If the question cannot be answered from this schema, set kind to unsupported, spec to null, and include close suggestions.',
+    'Never return SQL inside rationale, suggestions, assumptions, or candidate questions.',
     'Example analyses:',
     templates,
   ].join('\n');
@@ -212,6 +218,43 @@ function asStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string').slice(0, 6);
 }
 
+function parseCandidates(
+  value: unknown,
+): Array<{ question: string; label: string; templateId?: string }> {
+  if (!Array.isArray(value)) return [];
+  const candidates: Array<{ question: string; label: string; templateId?: string }> = [];
+  for (const item of value.slice(0, 3)) {
+    if (typeof item === 'string') {
+      const question = item.trim();
+      if (question.length >= 4 && question.length <= 200 && !looksLikeSql(question)) {
+        candidates.push({ question, label: question });
+      }
+      continue;
+    }
+    if (typeof item !== 'object' || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const question = typeof record.question === 'string' ? record.question.trim() : '';
+    const label =
+      typeof record.label === 'string' && record.label.trim() !== ''
+        ? record.label.trim()
+        : question;
+    if (
+      question.length < 4 ||
+      question.length > 200 ||
+      looksLikeSql(question) ||
+      looksLikeSql(label)
+    ) {
+      continue;
+    }
+    const candidate: { question: string; label: string; templateId?: string } = { question, label };
+    if (typeof record.templateId === 'string' && record.templateId.trim() !== '') {
+      candidate.templateId = record.templateId.trim();
+    }
+    candidates.push(candidate);
+  }
+  return candidates;
+}
+
 export function parseModelInterpretation(payload: unknown, question = ''): Interpretation {
   if (typeof payload !== 'object' || payload === null) {
     throw new QuerySecurityError('Model output was not an object.');
@@ -219,6 +262,53 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
   const record = payload as Record<string, unknown>;
   const suggestions = asStringArray(record.suggestions);
   const fallbackSuggestions = suggestions.length > 0 ? suggestions : closestSuggestions(question);
+
+  if (record.kind === 'clarify' || record.kind === 'needs_clarification') {
+    const rawCandidates = Array.isArray(record.candidates)
+      ? record.candidates
+      : Array.isArray(record.suggestions)
+        ? record.suggestions
+        : [];
+    const candidateHasSql = rawCandidates.some((item) => {
+      if (typeof item === 'string') return looksLikeSql(item);
+      if (typeof item !== 'object' || item === null) return false;
+      const question = (item as Record<string, unknown>).question;
+      const label = (item as Record<string, unknown>).label;
+      return (
+        (typeof question === 'string' && looksLikeSql(question)) ||
+        (typeof label === 'string' && looksLikeSql(label))
+      );
+    });
+    if (candidateHasSql) {
+      throw new QuerySecurityError('Model clarification candidates contained SQL.');
+    }
+    const candidates = parseCandidates(record.candidates ?? record.suggestions);
+    if (candidates.length < 2) {
+      return {
+        kind: 'unsupported',
+        confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
+        templateId: null,
+        spec: null,
+        rationale:
+          typeof record.rationale === 'string' && record.rationale.trim() !== ''
+            ? record.rationale
+            : 'The question was ambiguous, but the model did not return enough concrete alternatives.',
+        suggestions: fallbackSuggestions,
+      };
+    }
+    return {
+      kind: 'clarify',
+      confidence: typeof record.confidence === 'number' ? record.confidence : 0.45,
+      templateId: null,
+      spec: null,
+      rationale:
+        typeof record.rationale === 'string' && record.rationale.trim() !== ''
+          ? record.rationale
+          : 'That question could match more than one analysis. Pick the interpretation you meant.',
+      suggestions: candidates.map((candidate) => candidate.question),
+      candidates,
+    };
+  }
 
   if (record.kind === 'unsupported' || record.kind === 'unsafe') {
     return {
@@ -257,7 +347,8 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
     throw new QuerySecurityError('Model output included a query spec outside the allow-list.');
   }
 
-  return {
+  const assumptions = asStringArray(record.assumptions).filter((item) => !looksLikeSql(item));
+  const interpretation: Interpretation = {
     kind: 'query',
     confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
     templateId: typeof record.templateId === 'string' ? record.templateId : null,
@@ -268,6 +359,8 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         : 'Mapped the question to an allow-listed query specification.',
     suggestions: [],
   };
+  if (assumptions.length > 0) interpretation.assumptions = assumptions;
+  return interpretation;
 }
 
 export function parseModelOutput(raw: string, question = ''): Interpretation {
@@ -307,6 +400,18 @@ export class LlmAnalyst implements Analyst {
         spec: null,
         rationale: 'The question looks like raw SQL. Only natural-language questions are accepted.',
         suggestions: closestSuggestions(question),
+      };
+    }
+
+    const meta = metaGuidance(question);
+    if (meta) {
+      return {
+        kind: 'unsupported',
+        confidence: 0,
+        templateId: null,
+        spec: null,
+        rationale: meta,
+        suggestions: capabilitySuggestions(),
       };
     }
 

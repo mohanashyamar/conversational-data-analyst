@@ -1,5 +1,5 @@
 import type { CustomerSegment, QueryFilter, TimeGrain } from '@cda/shared';
-import { BRANCH_CATALOG, CITY_CATALOG, SEGMENT_ALIASES } from './lexicon.js';
+import { BRANCH_CATALOG, CITY_CATALOG, SEGMENT_ALIASES, expandSynonyms } from './lexicon.js';
 
 export interface ExtractedEntities {
   segments: CustomerSegment[];
@@ -229,7 +229,7 @@ function extractTimeGrain(text: string): TimeGrain | null {
 }
 
 export function extractEntities(question: string): ExtractedEntities {
-  const text = normalizeQuestion(question);
+  const text = expandSynonyms(normalizeQuestion(question));
   const segments = new Set<CustomerSegment>();
   for (const [alias, segment] of Object.entries(SEGMENT_ALIASES)) {
     if (text.includes(alias)) {

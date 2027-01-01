@@ -183,6 +183,43 @@ describe('mock analyst phrasing', () => {
     );
   });
 
+  it('asks for clarification when a question matches more than one analysis', async () => {
+    const result = await interpret('Show rejection and approval rates');
+    expect(result.kind).toBe('clarify');
+    expect(result.spec).toBeNull();
+    expect(result.candidates?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(
+      result.candidates?.every((item) => item.question.length > 8 && item.label.length > 0),
+    ).toBe(true);
+    expect(result.suggestions.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('answers an under-specified question and states the assumptions', async () => {
+    const result = await interpret('show rejections');
+    expect(result.kind).toBe('query');
+    expect(result.templateId).toBe('rejection_rate_by_branch');
+    expect(result.spec).toBeTruthy();
+    expect(result.assumptions?.join(' ')).toMatch(/branch/i);
+    expect(result.assumptions?.join(' ')).toMatch(/2025-2026/);
+    compileQuery(result.spec);
+  });
+
+  it('still resolves a typo-heavy banking question', async () => {
+    const result = await interpret('show custmer counts by segmnt');
+    expect(result.kind).toBe('query');
+    expect(result.templateId).toBe('customers_by_segment');
+  });
+
+  it('gives friendly guidance for greetings and empty input', async () => {
+    for (const question of ['', '   ', 'hello', 'thanks']) {
+      const result = await interpret(question);
+      expect(result.kind, question).toBe('unsupported');
+      expect(result.spec, question).toBeNull();
+      expect(result.rationale.toLowerCase(), question).toMatch(/onboarding|rejection|transaction/);
+      expect(result.suggestions.length, question).toBeGreaterThan(0);
+    }
+  });
+
   it('compiles every catalog template', () => {
     for (const template of Object.values(QUERY_TEMPLATES)) {
       const compiled = compileQuery(template.spec);

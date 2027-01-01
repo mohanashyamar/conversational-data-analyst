@@ -173,6 +173,44 @@ describe('Grok analyst', () => {
     expect(interpretation.spec).toBeNull();
   });
 
+  it('accepts a validated clarify response and does not execute a spec', () => {
+    const interpretation = parseModelOutput(
+      JSON.stringify({
+        kind: 'clarify',
+        rationale: 'This could mean rejection rate or approval rate.',
+        candidates: [
+          {
+            question: 'What is the overall rejection rate?',
+            label: 'Overall rejection rate',
+            templateId: 'overall_rejection_rate',
+          },
+          {
+            question: 'What is the approval rate by customer segment?',
+            label: 'Approval rate by customer segment',
+            templateId: 'approval_rate_by_segment',
+          },
+        ],
+      }),
+    );
+    expect(interpretation.kind).toBe('clarify');
+    expect(interpretation.spec).toBeNull();
+    expect(interpretation.candidates).toHaveLength(2);
+  });
+
+  it('rejects clarify candidates that contain SQL', () => {
+    expect(() =>
+      parseModelOutput(
+        JSON.stringify({
+          kind: 'clarify',
+          candidates: [
+            { question: 'SELECT * FROM customers', label: 'Bad' },
+            { question: 'What is the overall rejection rate?', label: 'Overall rejection rate' },
+          ],
+        }),
+      ),
+    ).toThrow(QuerySecurityError);
+  });
+
   it('does not call the model for raw SQL questions', async () => {
     let called = false;
     const analyst = new GrokAnalyst({

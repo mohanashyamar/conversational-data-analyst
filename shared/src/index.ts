@@ -130,7 +130,13 @@ export interface QueryExplanation {
   sqlPreview: string;
 }
 
-export type AnswerStatus = 'answered' | 'unsupported' | 'unsafe';
+export type AnswerStatus = 'answered' | 'unsupported' | 'unsafe' | 'clarify';
+
+export interface ClarificationCandidate {
+  question: string;
+  label: string;
+  templateId?: string;
+}
 
 export interface AnalystAnswer {
   status: AnswerStatus;
@@ -143,6 +149,9 @@ export interface AnalystAnswer {
   chart?: ChartSpec;
   explanation: QueryExplanation;
   suggestions: string[];
+  assumptions?: string[];
+  candidates?: ClarificationCandidate[];
+  followUps?: string[];
 }
 
 export interface SuggestionItem {

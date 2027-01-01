@@ -1,4 +1,5 @@
 import type { AnalystAnswer } from '@cda/shared';
+import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
@@ -28,6 +29,19 @@ export async function answerQuestion(
     knownCities: [...CITY_CATALOG],
   });
 
+  if (interpretation.kind === 'clarify') {
+    const answer = presentNonQuery({
+      question,
+      status: 'clarify',
+      message: interpretation.rationale,
+      suggestions: interpretation.suggestions,
+      confidence: interpretation.confidence,
+      ...(interpretation.candidates ? { candidates: interpretation.candidates } : {}),
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
+
   if (interpretation.kind !== 'query' || !interpretation.spec) {
     const answer = presentNonQuery({
       question,
@@ -43,6 +57,15 @@ export async function answerQuestion(
   try {
     const compiled = compileQuery(interpretation.spec);
     const rows = executeCompiledQuery(compiled);
+    const templateId = interpretation.templateId ?? compiled.templateId;
+    const assumptions =
+      interpretation.assumptions ??
+      buildAssumptions(question, templateId, interpretation.spec, false);
+    const followUps =
+      interpretation.followUps ??
+      (interpretation.suggestions.length > 0
+        ? interpretation.suggestions
+        : buildFollowUps(question, templateId, interpretation.spec));
     const answer = presentAnswer({
       question,
       spec: interpretation.spec,
@@ -50,7 +73,9 @@ export async function answerQuestion(
       rows,
       confidence: interpretation.confidence,
       interpretation: interpretation.rationale,
-      templateId: interpretation.templateId ?? compiled.templateId,
+      templateId,
+      assumptions,
+      followUps,
     });
     cache.set(key, answer);
     return { answer, cached: false };

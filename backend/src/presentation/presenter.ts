@@ -1,6 +1,7 @@
 import type {
   AnalystAnswer,
   ChartSpec,
+  ClarificationCandidate,
   KpiItem,
   MeasureId,
   PresentationKind,
@@ -335,6 +336,8 @@ export function presentAnswer(args: {
   confidence: number;
   interpretation: string;
   templateId: string;
+  assumptions?: string[];
+  followUps?: string[];
 }): AnalystAnswer {
   const table = buildTable(args.spec, args.rows);
   const chart = pivotChart(args.spec, args.rows);
@@ -357,23 +360,26 @@ export function presentAnswer(args: {
       interpretation: args.interpretation,
       sqlPreview: args.compiled.sql,
     },
-    suggestions: [],
+    suggestions: args.followUps ?? [],
   };
 
   if (kpis.length > 0) answer.kpis = kpis;
   answer.table = table;
   if (chart) answer.chart = chart;
+  if (args.assumptions && args.assumptions.length > 0) answer.assumptions = args.assumptions;
+  if (args.followUps && args.followUps.length > 0) answer.followUps = args.followUps;
   return answer;
 }
 
 export function presentNonQuery(args: {
   question: string;
-  status: 'unsupported' | 'unsafe';
+  status: 'unsupported' | 'unsafe' | 'clarify';
   message: string;
   suggestions: string[];
   confidence: number;
+  candidates?: ClarificationCandidate[];
 }): AnalystAnswer {
-  return {
+  const answer: AnalystAnswer = {
     status: args.status,
     question: args.question,
     answerText: args.message,
@@ -382,7 +388,7 @@ export function presentNonQuery(args: {
     explanation: {
       tables: [],
       templateId: 'none',
-      templateLabel: 'No query executed',
+      templateLabel: args.status === 'clarify' ? 'Needs clarification' : 'No query executed',
       rowCount: 0,
       filters: [],
       confidence: args.confidence,
@@ -391,4 +397,6 @@ export function presentNonQuery(args: {
     },
     suggestions: args.suggestions,
   };
+  if (args.candidates && args.candidates.length > 0) answer.candidates = args.candidates;
+  return answer;
 }

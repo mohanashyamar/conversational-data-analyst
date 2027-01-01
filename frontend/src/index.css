@@ -318,6 +318,54 @@ button {
   font-size: 1.02rem;
 }
 
+.assumptions {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.assumptions strong,
+.clarify-label {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.assumptions ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.assumptions li {
+  margin: 2px 0;
+}
+
+.clarify-block,
+.followups {
+  margin: 0 0 12px;
+}
+
+.clarify-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  text-align: left;
+}
+
+.clarify-chip small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

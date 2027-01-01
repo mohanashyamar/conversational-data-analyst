@@ -45,7 +45,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
+    const node = threadRef.current;
+    if (!node) return;
+    const scrollToLatest = () => {
+      const latest = node.lastElementChild;
+      if (latest instanceof HTMLElement) {
+        latest.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return;
+      }
+      node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    };
+    scrollToLatest();
+    const frame = window.requestAnimationFrame(scrollToLatest);
+    const timer = window.setTimeout(scrollToLatest, 180);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [turns]);
 
   const history = useMemo(() => turns.filter((turn) => turn.answer || turn.error), [turns]);

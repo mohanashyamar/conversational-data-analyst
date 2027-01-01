@@ -1,6 +1,22 @@
 import type { QueryFilter, QuerySpec, TimeGrain } from '@cda/shared';
 import { QUERY_TEMPLATES } from '../query/catalog.js';
 import { entityFilters, extractEntities, looksLikeSql, normalizeQuestion } from './extract.js';
+import {
+  CLOSE_MARGIN,
+  CONFIDENT_SCORE,
+  MODERATE_SCORE,
+  buildAssumptions,
+  buildFollowUps,
+  candidateFor,
+  capabilitySuggestions,
+  friendlyUnsupported,
+  isMostlySupportedVocabulary,
+  looksLikeBankingQuestion,
+  metaGuidance,
+  mixedIntentCandidates,
+  rateOnlyCandidates,
+  underspecifiedDefault,
+} from './clarify.js';
 import { questionGuardMessage } from './guards.js';
 import { expandSynonyms } from './lexicon.js';
 import { closestSuggestions } from './suggestions.js';
@@ -375,6 +391,18 @@ export class MockAnalyst implements Analyst {
       };
     }
 
+    const meta = metaGuidance(question);
+    if (meta) {
+      return {
+        kind: 'unsupported',
+        confidence: 0,
+        templateId: null,
+        spec: null,
+        rationale: meta,
+        suggestions: capabilitySuggestions(),
+      };
+    }
+
     const text = expandSynonyms(normalizeQuestion(question));
     if (text.length < 4) {
       return {
@@ -382,8 +410,9 @@ export class MockAnalyst implements Analyst {
         confidence: 0,
         templateId: null,
         spec: null,
-        rationale: 'The question is too short to interpret.',
-        suggestions: closestSuggestions(question),
+        rationale:
+          'That question is too short to interpret. I can answer questions about onboarding, rejection and approval rates, branches, customer segments, and transaction value.',
+        suggestions: capabilitySuggestions(),
       };
     }
 
@@ -403,39 +432,120 @@ export class MockAnalyst implements Analyst {
       (a, b) => b.score - a.score,
     );
     const best = ranked[0];
-    if (!best || best.score < 0.55) {
+    const runnerUp = ranked[1];
+    const defaultTemplateId = underspecifiedDefault(text);
+    const closeRace =
+      Boolean(best && runnerUp) &&
+      best!.score >= MODERATE_SCORE &&
+      runnerUp!.score >= MODERATE_SCORE &&
+      best!.score - runnerUp!.score <= CLOSE_MARGIN;
+    const moderate =
+      Boolean(best) && best!.score >= MODERATE_SCORE && best!.score < CONFIDENT_SCORE;
+
+    const answerWith = (
+      templateId: string,
+      confidence: number,
+      usedDefault: boolean,
+    ): Interpretation => {
+      const template = QUERY_TEMPLATES[templateId];
+      if (!template) {
+        return {
+          kind: 'unsupported',
+          confidence: 0,
+          templateId: null,
+          spec: null,
+          rationale: 'The matched analysis template is unavailable.',
+          suggestions: closestSuggestions(question),
+        };
+      }
+      const spec = applyEntities(template.id, template.spec, question);
+      const assumptions = buildAssumptions(question, template.id, spec, usedDefault);
+      const followUps = buildFollowUps(question, template.id, spec);
+      return {
+        kind: 'query',
+        confidence: Math.min(0.99, Number(confidence.toFixed(2))),
+        templateId: template.id,
+        spec,
+        rationale: usedDefault
+          ? `Mapped the under-specified question to “${template.label}” and stated the defaults used.`
+          : `Mapped the question to “${template.label}”.`,
+        suggestions: followUps,
+        assumptions,
+        followUps,
+      };
+    };
+
+    const supportedWording = isMostlySupportedVocabulary(text);
+    const mixed = mixedIntentCandidates(text);
+    const rateOnly = rateOnlyCandidates(text);
+
+    const clarifyWith = (templateIds: string[], confidence: number): Interpretation => {
+      const candidates = templateIds.slice(0, 3).map((templateId) => candidateFor(templateId));
+      return {
+        kind: 'clarify',
+        confidence: Number(confidence.toFixed(2)),
+        templateId: null,
+        spec: null,
+        rationale:
+          'That question could match more than one analysis. Pick the interpretation you meant.',
+        suggestions: candidates.map((item) => item.question),
+        candidates,
+      };
+    };
+
+    if (supportedWording && mixed && mixed.length >= 2) {
+      return clarifyWith(mixed, Math.max(best?.score ?? 0.45, 0.45));
+    }
+    if (supportedWording && rateOnly) {
+      return clarifyWith(rateOnly, Math.max(best?.score ?? 0.4, 0.4));
+    }
+
+    if (
+      defaultTemplateId &&
+      supportedWording &&
+      (best?.score ?? 0) >= MODERATE_SCORE &&
+      (moderate || closeRace || (best?.score ?? 0) < CONFIDENT_SCORE)
+    ) {
+      return answerWith(defaultTemplateId, Math.max(best?.score ?? 0.55, 0.62), true);
+    }
+
+    if (
+      best &&
+      supportedWording &&
+      looksLikeBankingQuestion(text) &&
+      (moderate || (closeRace && best.score >= CONFIDENT_SCORE))
+    ) {
+      const candidates = ranked
+        .filter((item) => item.score >= MODERATE_SCORE && best.score - item.score <= 0.15)
+        .slice(0, 3)
+        .map((item) => candidateFor(item.rule.templateId));
+      if (candidates.length >= 2) {
+        return {
+          kind: 'clarify',
+          confidence: Number(best.score.toFixed(2)),
+          templateId: null,
+          spec: null,
+          rationale:
+            'That question could match more than one analysis. Pick the interpretation you meant.',
+          suggestions: candidates.map((item) => item.question),
+          candidates,
+        };
+      }
+    }
+
+    if (!best || best.score < CONFIDENT_SCORE) {
       const suggestions = closestSuggestions(text);
-      const closest = (suggestions[0] ?? 'see the suggestions').replace(/[.?!]+$/, '');
+      const closest = suggestions[0] ?? 'see the suggestions';
       return {
         kind: 'unsupported',
         confidence: best?.score ?? 0,
         templateId: null,
         spec: null,
-        rationale: `I could not map that question with enough confidence. Closest supported analysis: ${closest}.`,
+        rationale: friendlyUnsupported(text, closest),
         suggestions,
       };
     }
 
-    const template = QUERY_TEMPLATES[best.rule.templateId];
-    if (!template) {
-      return {
-        kind: 'unsupported',
-        confidence: 0,
-        templateId: null,
-        spec: null,
-        rationale: 'The matched analysis template is unavailable.',
-        suggestions: closestSuggestions(question),
-      };
-    }
-
-    const spec = applyEntities(template.id, template.spec, question);
-    return {
-      kind: 'query',
-      confidence: Math.min(0.99, Number(best.score.toFixed(2))),
-      templateId: template.id,
-      spec,
-      rationale: `Mapped the question to “${template.label}”.`,
-      suggestions: [],
-    };
+    return answerWith(best.rule.templateId, best.score, false);
   }
 }

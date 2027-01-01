@@ -62,7 +62,16 @@ The app has three interpreters behind the same `Analyst` interface: mock, xAI Gr
 - top-N with a varying N (`top 3`, `top ten`)
 - common typos such as “ofices” and “rejecton”
 
-If confidence is low, the mock path does not guess. It returns the closest supported questions. Unknown branches, a top-N outside 1–20, and years outside 2025–2026 are refused with a short explanation instead of being answered as a different question.
+If a question is ambiguous, the analyst does not guess. It returns a `clarify` result with two or three concrete “Did you mean?” questions. If a question is under-specified but clearly one analysis, it still answers and states the defaults it used, such as grouping by branch, using all dates in 2025–2026, or taking the top 5. Greetings, thanks, and empty questions get a short description of what the dataset can answer. Unknown branches, a top-N outside 1–20, and years outside 2025–2026 are refused with a short explanation instead of being answered as a different question. Raw SQL is still rejected before any query runs.
+
+## Unclear questions
+
+The mock analyst and the LLM adapters share the same interpretation kinds: `query`, `clarify`, `unsupported`, and `unsafe`.
+
+- **Disambiguation.** When the top analyses score close together, or the best score is only moderate, the API returns `status: "clarify"` and candidate questions. The chat UI shows those candidates as buttons. Clicking one submits that concrete question. No query runs until the question maps to one allow-listed spec.
+- **Stated assumptions.** An under-specified question such as “show rejections” is answered with the default grouping and date window, and the answer lists those assumptions. Follow-up chips can switch the grouping or limit the dates.
+- **Typos and synonyms.** Normalization corrects near-miss spellings and expands common banking synonyms before matching. The result is still a typed `QuerySpec`.
+- **Out of scope.** Questions the dataset cannot answer get guidance and suggestion chips. SQL-shaped input still takes the unsafe path and is never executed.
 
 Real providers share one code path: base URL + model + API key → chat completions → strict JSON `QuerySpec` (never SQL) → allow-list validation → parameterized read-only `SELECT`. JSON parsing strips code fences, extracts the first balanced object, and validates before use.
 
@@ -188,7 +197,7 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 - Text answers, tables, KPI cards, bar charts, and line charts, with view toggles
 - Copy answer, CSV, JSON, and chart image
 - “How I answered this” panel: tables, template, row count, filters, SQL preview
-- Graceful handling of unsupported questions, raw SQL, validation errors, and a missing database
+- Disambiguation chips for ambiguous questions, stated assumptions for under-specified questions, and graceful handling of unsupported questions, raw SQL, validation errors, and a missing database
 - Structured `{ success, data/error, meta }` API envelope
 - Automated tests for allow-list rejection, example questions, mock phrasing, mocked Grok and OpenAI-compatible HTTP, SQL blocking, and UI result views
 
@@ -202,7 +211,8 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 
 ## Known limitations
 
-- The mock interpreter is rule-based. Very unusual phrasing can still fall through to the unsupported path, which now suggests the closest supported question.
+- The mock interpreter is rule-based. Very unusual phrasing can still fall through to clarification or the unsupported path, which suggests concrete supported questions instead of guessing.
+- Clarification candidates are ready-to-run questions, not a second query planner. The chosen question still has to pass the same allow-list and read-only execution path.
 - Grok mode needs network access to `https://api.x.ai/v1` and a valid `XAI_API_KEY`.
 - Groq / OpenAI-compatible mode needs network access to the configured base URL and a valid `LLM_API_KEY`.
 - Chart image copy depends on the browser Clipboard API and may fail in restricted contexts.

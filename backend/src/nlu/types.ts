@@ -1,6 +1,6 @@
-import type { QuerySpec } from '@cda/shared';
+import type { ClarificationCandidate, QuerySpec } from '@cda/shared';
 
-export type InterpretationKind = 'query' | 'unsupported' | 'unsafe';
+export type InterpretationKind = 'query' | 'unsupported' | 'unsafe' | 'clarify';
 
 export interface Interpretation {
   kind: InterpretationKind;
@@ -9,6 +9,9 @@ export interface Interpretation {
   spec: QuerySpec | null;
   rationale: string;
   suggestions: string[];
+  assumptions?: string[];
+  candidates?: ClarificationCandidate[];
+  followUps?: string[];
 }
 
 export interface AnalystContext {

@@ -52,6 +52,37 @@ export function AssistantMessage({
     <div className="bubble assistant">
       <p className="answer-text">{answer.answerText}</p>
 
+      {answer.assumptions && answer.assumptions.length > 0 ? (
+        <div className="assumptions" aria-label="Assumptions used">
+          <strong>Assumptions</strong>
+          <ul>
+            {answer.assumptions.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {answer.status === 'clarify' && answer.candidates && answer.candidates.length > 0 ? (
+        <div className="clarify-block">
+          <p className="clarify-label">Did you mean?</p>
+          <div className="chip-row" style={{ justifyContent: 'flex-start' }}>
+            {answer.candidates.map((candidate) => (
+              <button
+                className="chip clarify-chip"
+                key={candidate.question}
+                type="button"
+                title={candidate.question}
+                onClick={() => onSuggestion?.(candidate.question)}
+              >
+                <span>{candidate.label}</span>
+                <small>{candidate.question}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {answer.status === 'answered' ? (
         <>
           <div className="toolbar" role="tablist" aria-label="Result presentation">
@@ -99,18 +130,23 @@ export function AssistantMessage({
         </>
       ) : null}
 
-      {answer.suggestions.length > 0 ? (
-        <div className="chip-row" style={{ justifyContent: 'flex-start' }}>
-          {answer.suggestions.map((suggestion) => (
-            <button
-              className="chip"
-              key={suggestion}
-              type="button"
-              onClick={() => onSuggestion?.(suggestion)}
-            >
-              {suggestion}
-            </button>
-          ))}
+      {answer.status !== 'clarify' && answer.suggestions.length > 0 ? (
+        <div className="followups">
+          {answer.status === 'answered' ? (
+            <p className="clarify-label">Adjust this answer</p>
+          ) : null}
+          <div className="chip-row" style={{ justifyContent: 'flex-start' }}>
+            {answer.suggestions.map((suggestion) => (
+              <button
+                className="chip"
+                key={suggestion}
+                type="button"
+                onClick={() => onSuggestion?.(suggestion)}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
 

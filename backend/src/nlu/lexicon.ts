@@ -28,13 +28,16 @@ export const SEGMENT_ALIASES: Record<string, 'Retail' | 'SME' | 'Corporate'> = {
   individual: 'Retail',
   personal: 'Retail',
   consumer: 'Retail',
+  household: 'Retail',
   sme: 'SME',
   'small business': 'SME',
   'small and medium': 'SME',
   msme: 'SME',
+  'mid market': 'SME',
   corporate: 'Corporate',
   enterprise: 'Corporate',
   company: 'Corporate',
+  institutional: 'Corporate',
 };
 
 export const SUGGESTED_QUESTIONS = [
@@ -81,7 +84,40 @@ const TYPO_VOCABULARY = [
   'corporate',
   'volume',
   'compare',
+  'rejections',
+  'rejection',
+  'approvals',
+  'pending',
+  'channel',
+  'channels',
+  'quarter',
+  'percent',
+  'status',
+  'reason',
+  'reasons',
+  'trend',
 ];
+
+const STEM_MAP: Record<string, string> = {
+  rejections: 'rejection',
+  rejected: 'rejected',
+  declines: 'decline',
+  declined: 'declined',
+  approvals: 'approval',
+  approved: 'approved',
+  applications: 'application',
+  customers: 'customer',
+  clients: 'client',
+  transactions: 'transaction',
+  branches: 'branch',
+  segments: 'segment',
+  offices: 'office',
+  locations: 'location',
+  reasons: 'reason',
+  channels: 'channel',
+  volumes: 'volume',
+  rates: 'rate',
+};
 
 function editDistance(left: string, right: string): number {
   const previous = Array.from({ length: left.length + 1 }, (_, index) => index);
@@ -102,10 +138,16 @@ function editDistance(left: string, right: string): number {
   return previous[left.length] ?? right.length;
 }
 
+export function stemToken(token: string): string {
+  return STEM_MAP[token] ?? token;
+}
+
 export function correctTypos(text: string): string {
   return text
     .split(' ')
     .map((token) => {
+      const stemmed = stemToken(token);
+      if (stemmed !== token) return stemmed;
       if (token.length < 5 || TYPO_VOCABULARY.includes(token) || /^\d+$/.test(token)) {
         return token;
       }
@@ -144,5 +186,16 @@ export function expandSynonyms(text: string): string {
     .replace(/\bbiggest\b|\blargest\b|\bleading\b|\bhighest value\b/g, 'top')
     .replace(/\boffices?\b|\blocations?\b/g, 'branches')
     .replace(/\bversus\b/g, 'vs')
-    .replace(/\bsmes\b/g, 'sme');
+    .replace(/\bsmes\b/g, 'sme')
+    .replace(/\bhouseholds?\b|\bconsumers?\b/g, 'retail')
+    .replace(/\bmid[- ]market\b|\bmedium enterprises?\b/g, 'sme')
+    .replace(/\binstitutionals?\b/g, 'corporate')
+    .replace(/\bmonth[- ]over[- ]month\b|\bmom\b|\bmonthwise\b/g, 'monthly')
+    .replace(/\bquarter[- ]over[- ]quarter\b|\bqoq\b/g, 'quarterly')
+    .replace(/\byear[- ]over[- ]year\b|\byoy\b|\bannual(?:ly)?\b/g, 'yearly')
+    .replace(/\bconversion rate\b/g, 'approval rate')
+    .replace(/\bdrop[- ]?offs?\b|\bturn[- ]?downs?\b/g, 'rejection')
+    .replace(/\bhow many were turned down\b/g, 'how many were rejected')
+    .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
+    .replace(/\bportfolio\b/g, 'customers');
 }

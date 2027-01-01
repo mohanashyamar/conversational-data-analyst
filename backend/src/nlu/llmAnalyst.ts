@@ -6,6 +6,7 @@ import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
 import { containsPlaceholder, normalizeCompletionText } from './normalizeCompletion.js';
+import { missingConstraints } from './constraints.js';
 import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
 import { MockAnalyst } from './mockAnalyst.js';
 import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
@@ -296,6 +297,7 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     return fallback;
   }
   if (containsPlaceholder(text)) return fallback;
+  if (/\blowest highest\b/i.test(text)) return fallback;
   return text;
 }
 
@@ -617,7 +619,13 @@ export class LlmAnalyst implements Analyst {
       { role: 'user', content: buildPlannerUserPrompt(question, history) },
     ]);
     try {
-      return parseModelOutput(first, question);
+      const parsed = parseModelOutput(first, question);
+      const missing =
+        parsed.kind === 'query' && parsed.spec ? missingConstraints(question, parsed.spec) : [];
+      if (missing.length === 0) return parsed;
+      throw new QuerySecurityError(
+        `The plan omitted: ${missing.map((item) => `${item.kind}=${item.value}`).join(', ')}`,
+      );
     } catch (error) {
       const validationError = error instanceof Error ? error.message : 'Invalid model output.';
       logger.warn('llm_spec_repair', { provider: this.name, error: validationError });
@@ -629,7 +637,20 @@ export class LlmAnalyst implements Analyst {
         },
       ]);
       try {
-        return parseModelOutput(repaired, question);
+        const parsed = parseModelOutput(repaired, question);
+        const missing =
+          parsed.kind === 'query' && parsed.spec ? missingConstraints(question, parsed.spec) : [];
+        if (missing.length > 0) {
+          return {
+            kind: 'unsupported',
+            confidence: 0,
+            templateId: null,
+            spec: null,
+            rationale: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
+            suggestions: closestSuggestions(question),
+          };
+        }
+        return parsed;
       } catch (repairError) {
         throw new AnalystProviderError(
           repairError instanceof Error

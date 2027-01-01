@@ -370,11 +370,14 @@ function buildAnswerText(
   }
 
   if (spec.dimensions.includes('year') && spec.dimensions.includes('city')) {
-    const parts = rows.map(
-      (row) =>
-        `${String(row.year)} · ${String(row.city)}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`,
-    );
-    return `Year and city comparison: ${parts.join(' · ')}.`;
+    const parts = rows.map((row) => {
+      const label = [row.segment, row.city, row.year]
+        .filter((value) => value !== undefined && value !== null && String(value) !== '')
+        .map(String)
+        .join(' ');
+      return `${label}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`;
+    });
+    return `Comparison: ${parts.join(' · ')}.`;
   }
 
   if (

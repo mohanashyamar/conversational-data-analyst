@@ -5,6 +5,7 @@ import { expandSynonyms } from './lexicon.js';
 import { applyFollowUp, matchSpecialQuestion } from './specials.js';
 import type { ConversationTurn } from '@cda/shared';
 import type { Interpretation } from './types.js';
+import { applyDetectedConstraints, missingConstraints } from './constraints.js';
 
 function textOf(question: string): string {
   return expandSynonyms(normalizeQuestion(question));
@@ -25,6 +26,14 @@ function queryInterpretation(
     provider: 'mock',
     providerLabel: 'Pre-planner',
   };
+}
+
+function covered(question: string, interpretation: Interpretation | null): Interpretation | null {
+  if (!interpretation || interpretation.kind !== 'query' || !interpretation.spec)
+    return interpretation;
+  const spec = applyDetectedConstraints(question, interpretation.spec);
+  if (missingConstraints(question, spec).length > 0) return null;
+  return { ...interpretation, spec };
 }
 
 export function preplanQuestion(
@@ -65,9 +74,36 @@ export function preplanQuestion(
     };
   }
 
+  if (/\bpending\b/.test(text) && /\bactive\b/.test(text)) {
+    return {
+      kind: 'clarify',
+      confidence: 0.95,
+      templateId: null,
+      spec: null,
+      rationale:
+        'An application cannot be both pending and active. Pending is an application status, and Active is a customer status. Ask for pending applications or active customers separately.',
+      suggestions: [
+        'How many applications are still pending in Delhi?',
+        'How many customers are active in Delhi?',
+      ],
+      candidates: [
+        {
+          question: 'How many applications are still pending in Delhi?',
+          label: 'Pending applications',
+        },
+        { question: 'How many customers are active in Delhi?', label: 'Active customers' },
+      ],
+      provider: 'mock',
+      providerLabel: 'Pre-planner',
+    };
+  }
+
   const followUp = applyFollowUp(question, history);
   if (followUp) {
-    return queryInterpretation(followUp.templateId, followUp.rationale, followUp.spec);
+    return covered(
+      question,
+      queryInterpretation(followUp.templateId, followUp.rationale, followUp.spec),
+    );
   }
 
   const customerName = question.match(/\b(?:customer|client)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/);
@@ -76,50 +112,55 @@ export function preplanQuestion(
     const matches = getReadOnlyDb()
       .prepare('SELECT customer_number FROM customers WHERE full_name = ?')
       .all(name) as Array<{ customer_number: string }>;
-    return queryInterpretation(
-      'customer_lookup',
-      matches.length > 1
-        ? `Found ${matches.length} customers named ${name}.`
-        : `Looked up the customer named ${name}.`,
-      {
-        dataset: 'customers',
-        intent: 'list',
-        dimensions: [],
-        measures: [],
-        columns: [
-          'customer_number',
-          'full_name',
-          'segment',
-          'branch',
-          'city',
-          'status',
-          'onboarded_at',
-        ],
-        filters: [{ field: 'customer', op: 'eq', value: name }],
-        limit: 50,
-      },
+    return covered(
+      question,
+      queryInterpretation(
+        'customer_lookup',
+        matches.length > 1
+          ? `Found ${matches.length} customers named ${name}.`
+          : `Looked up the customer named ${name}.`,
+        {
+          dataset: 'customers',
+          intent: 'list',
+          dimensions: [],
+          measures: [],
+          columns: [
+            'customer_number',
+            'full_name',
+            'segment',
+            'branch',
+            'city',
+            'status',
+            'onboarded_at',
+          ],
+          filters: [{ field: 'customer', op: 'eq', value: name }],
+          limit: 50,
+        },
+      ),
     );
   }
 
   if (/\bmonthly\b/.test(text) && /\bonboarding|application/.test(text) && /\bsegment/.test(text)) {
-    return queryInterpretation(
-      'monthly_segment',
-      'Grouped monthly onboarding applications by segment.',
-      {
-        dataset: 'onboarding',
-        dimensions: ['month', 'segment'],
-        measures: ['application_count'],
-        filters: [],
-        orderBy: { dimension: 'month', direction: 'asc' },
-      },
+    return covered(
+      question,
+      queryInterpretation(
+        'monthly_segment',
+        'Grouped monthly onboarding applications by segment.',
+        {
+          dataset: 'onboarding',
+          dimensions: ['month', 'segment'],
+          measures: ['application_count'],
+          filters: [],
+          orderBy: { dimension: 'month', direction: 'asc' },
+        },
+      ),
     );
   }
 
   if (/\bhow many customers\b/.test(text) && /\bgrows fastest|growth|grew\b/.test(text)) {
-    return queryInterpretation(
-      'customer_growth',
-      'Counted customers and compared segment growth.',
-      {
+    return covered(
+      question,
+      queryInterpretation('customer_growth', 'Counted customers and compared segment growth.', {
         dataset: 'customers',
         dimensions: ['segment', 'year'],
         measures: ['customer_count'],
@@ -127,23 +168,26 @@ export function preplanQuestion(
           { field: 'date', op: 'gte', value: '2025-01-01' },
           { field: 'date', op: 'lte', value: '2026-12-31' },
         ],
-      },
+      }),
     );
   }
 
   if (/\bthis quarter\b/.test(text) && /\b(same quarter last year|last year)\b/.test(text)) {
-    return queryInterpretation(
-      'quarter_compare',
-      'Compared this quarter with the same quarter last year.',
-      {
-        dataset: 'onboarding',
-        dimensions: ['quarter'],
-        measures: ['application_count'],
-        filters: [
-          { field: 'date', op: 'gte', value: '2025-10-01' },
-          { field: 'date', op: 'lte', value: '2026-12-31' },
-        ],
-      },
+    return covered(
+      question,
+      queryInterpretation(
+        'quarter_compare',
+        'Compared this quarter with the same quarter last year.',
+        {
+          dataset: 'onboarding',
+          dimensions: ['quarter'],
+          measures: ['application_count'],
+          filters: [
+            { field: 'date', op: 'gte', value: '2025-10-01' },
+            { field: 'date', op: 'lte', value: '2026-12-31' },
+          ],
+        },
+      ),
     );
   }
 
@@ -153,18 +197,54 @@ export function preplanQuestion(
     /\bcompare|versus|vs\b/.test(text)
   ) {
     const entities = extractEntities(question);
-    return queryInterpretation('year_city', 'Compared the requested years by city.', {
-      dataset: text.includes('transaction') ? 'transactions' : 'onboarding',
-      dimensions: ['year', 'city'],
-      measures: [text.includes('transaction') ? 'transaction_value' : 'application_count'],
-      filters: entities.cities.length ? [{ field: 'city', op: 'in', value: entities.cities }] : [],
-    });
+    return covered(
+      question,
+      queryInterpretation('year_city', 'Compared the requested years by city.', {
+        dataset: text.includes('transaction') ? 'transactions' : 'onboarding',
+        dimensions: ['year', 'city'],
+        measures: [text.includes('transaction') ? 'transaction_value' : 'application_count'],
+        filters: entities.cities.length
+          ? [{ field: 'city', op: 'in', value: entities.cities }]
+          : [],
+      }),
+    );
   }
 
   const special = matchSpecialQuestion(question);
   if (special && special.confidence >= 0.9) {
-    return queryInterpretation(special.templateId, special.rationale, special.spec);
+    return covered(
+      question,
+      queryInterpretation(special.templateId, special.rationale, special.spec),
+    );
   }
 
-  return null;
+  return covered(question, genericConstraintPlan(question));
+}
+
+function genericConstraintPlan(question: string): Interpretation | null {
+  const text = textOf(question);
+  const wantsValue = /\btransaction|value|volume\b/.test(text);
+  const wantsCustomers = /\bcustomer/.test(text);
+  const wantsApplications = /\bapplication|onboarding|reject/.test(text);
+  if (!wantsValue && !wantsCustomers && !wantsApplications) return null;
+  if (/\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b/.test(text) === false) {
+    return null;
+  }
+
+  const dataset = wantsValue ? 'transactions' : wantsCustomers ? 'customers' : 'onboarding';
+  const measures =
+    dataset === 'transactions'
+      ? (['transaction_value'] as const)
+      : dataset === 'customers'
+        ? (['customer_count'] as const)
+        : /\breject/.test(text)
+          ? (['rejected_count'] as const)
+          : (['application_count'] as const);
+
+  return queryInterpretation('constraint_plan', 'Applied every detected constraint.', {
+    dataset,
+    dimensions: [],
+    measures: [...measures],
+    filters: [],
+  });
 }

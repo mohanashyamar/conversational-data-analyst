@@ -81,6 +81,8 @@ const TYPO_VOCABULARY = [
   'average',
   'highest',
   'retail',
+  'details',
+  'detail',
   'corporate',
   'volume',
   'compare',

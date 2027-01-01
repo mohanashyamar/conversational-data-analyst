@@ -4,6 +4,7 @@ import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { classifyConversation } from '../nlu/conversation.js';
 import { preplanQuestion } from '../nlu/preplanner.js';
+import { missingConstraints } from '../nlu/constraints.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { compileQuery } from '../query/builder.js';
@@ -91,6 +92,22 @@ export async function answerQuestion(
     return { answer, cached: false };
   }
 
+  if (interpretation.kind === 'query' && interpretation.spec) {
+    const missing = missingConstraints(question, interpretation.spec);
+    if (missing.length > 0) {
+      const answer = presentNonQuery({
+        question,
+        status: 'unsupported',
+        message: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
+        suggestions: interpretation.suggestions,
+        confidence: 0,
+        ...providerFields,
+      });
+      cache.set(key, answer);
+      return { answer, cached: false };
+    }
+  }
+
   if (interpretation.kind !== 'query' || !interpretation.spec) {
     const answer = presentNonQuery({
       question,
@@ -134,6 +151,22 @@ export async function answerQuestion(
       ...(totalCount !== undefined ? { totalCount } : {}),
       ...providerFields,
     });
+    const regionFilter = interpretation.spec.filters.find((filter) => filter.field === 'region');
+    if (regionFilter && interpretation.spec.dimensions.length === 0) {
+      const breakdown = executeCompiledQuery(
+        compileQuery({
+          ...interpretation.spec,
+          dimensions: ['branch'],
+          shareOf: undefined,
+        }),
+      );
+      const parts = breakdown.map(
+        (row) =>
+          `${String(row.branch)}: ${String(row[interpretation.spec?.measures[0] ?? ''] ?? '')}`,
+      );
+      if (parts.length > 0)
+        answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
+    }
     if (interpretation.templateId === 'quarter_compare') {
       const q4 = rows.filter((row) => String(row.quarter ?? '').endsWith('Q4'));
       if (answer.table) {

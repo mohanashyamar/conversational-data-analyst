@@ -118,9 +118,9 @@ describe('independent review regressions', () => {
     const data = await ask(
       'How many applications are still pending and active at the same time in Delhi?',
     );
-    expect(data.answerText + data.explanation.interpretation).toMatch(
-      /cannot be pending and active/i,
-    );
+    expect(data.answerText).toMatch(/cannot be both pending and active/i);
+    expect(data.suggestions.join(' ')).toMatch(/pending/i);
+    expect(data.suggestions.join(' ')).toMatch(/active/i);
   });
 
   it('returns the Pune corporate share', async () => {

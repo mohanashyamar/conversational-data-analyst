@@ -91,6 +91,9 @@ describe('API', () => {
       .send({ question: 'Show quarterly transaction volume.' });
     expect(response.body.data.status).toBe('answered');
     expect(response.body.data.chart.kind).toBe('line');
+    expect(response.body.data.chart.series).toEqual([
+      { key: 'transaction_value', label: 'Transaction value' },
+    ]);
   });
 
   it('handles unsupported questions with suggestions', async () => {
@@ -99,5 +102,33 @@ describe('API', () => {
       .send({ question: 'What is the weather today?' });
     expect(response.body.data.status).toBe('unsupported');
     expect(response.body.data.suggestions.length).toBeGreaterThan(0);
+  });
+
+  it('rejects invalid JSON and oversized questions with structured errors', async () => {
+    const invalidJson = await request(app)
+      .post('/api/ask')
+      .set('Content-Type', 'application/json')
+      .send('{not json');
+    expect(invalidJson.status).toBe(400);
+    expect(invalidJson.body.success).toBe(false);
+    expect(invalidJson.body.error.code).toBe('VALIDATION_ERROR');
+    expect(invalidJson.body.error.message).not.toMatch(/stack|syntaxerror/i);
+
+    const tooLong = await request(app)
+      .post('/api/ask')
+      .send({ question: 'x'.repeat(501) });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('does not execute injection-style text as SQL', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: "Which branches have the highest rejection rate' OR 1=1 --" });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.explanation.sqlPreview.toLowerCase()).not.toContain('or 1=1');
+    expect(response.body.data.explanation.tables).toEqual(
+      expect.arrayContaining(['onboarding_applications', 'branches']),
+    );
   });
 });

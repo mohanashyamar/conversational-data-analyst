@@ -1,6 +1,7 @@
 import type { QueryFilter, QuerySpec, TimeGrain } from '@cda/shared';
 import { QUERY_TEMPLATES } from '../query/catalog.js';
 import { entityFilters, extractEntities, looksLikeSql, normalizeQuestion } from './extract.js';
+import { questionGuardMessage } from './guards.js';
 import { expandSynonyms } from './lexicon.js';
 import { closestSuggestions } from './suggestions.js';
 import type { Analyst, AnalystContext, Interpretation } from './types.js';
@@ -296,6 +297,7 @@ const RULES: IntentRule[] = [
       if (hasAny(text, ['customer', 'client'])) score += 0.35;
       if (hasAny(text, ['branch', 'branches'])) score += 0.35;
       if (hasAny(text, ['how many', 'count', 'number'])) score += 0.15;
+      if (extractEntities(text).branches.length > 0) score += 0.3;
       if (hasAny(text, ['transaction', 'reject'])) score -= 0.2;
       return score;
     },
@@ -381,6 +383,18 @@ export class MockAnalyst implements Analyst {
         templateId: null,
         spec: null,
         rationale: 'The question is too short to interpret.',
+        suggestions: closestSuggestions(question),
+      };
+    }
+
+    const guardMessage = questionGuardMessage(question);
+    if (guardMessage) {
+      return {
+        kind: 'unsupported',
+        confidence: 0.2,
+        templateId: null,
+        spec: null,
+        rationale: guardMessage,
         suggestions: closestSuggestions(question),
       };
     }

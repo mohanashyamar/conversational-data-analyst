@@ -136,13 +136,17 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
       xLabel: DIMENSION_LABEL[timeDim] ?? 'Period',
       yLabel: MEASURE_LABEL[primary],
       valueFormat,
-      series: spec.measures.map((measure) => ({ key: measure, label: MEASURE_LABEL[measure] })),
+      series: spec.measures
+        .filter((measure) => MEASURE_FORMAT[measure] === valueFormat)
+        .map((measure) => ({ key: measure, label: MEASURE_LABEL[measure] })),
       data: rows.map((row) => {
         const point: Record<string, string | number> = {
           [timeDim]: formatPeriod(String(row[timeDim] ?? '')),
         };
         for (const measure of spec.measures) {
-          point[measure] = asNumber(row[measure]);
+          if (MEASURE_FORMAT[measure] === valueFormat) {
+            point[measure] = asNumber(row[measure]);
+          }
         }
         return point;
       }),
@@ -227,9 +231,16 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
       : spec.dimensions.includes('quarter')
         ? 'quarter'
         : 'year';
+    const segments = [...new Set(rows.map((row) => String(row.segment ?? 'Unknown')))];
+    const segmentText =
+      segments.length === 1
+        ? segments[0]
+        : segments.length === 2
+          ? `${segments[0]} and ${segments[1]}`
+          : 'Retail, SME, and Corporate';
     return `Onboarding applications are broken out by customer segment across ${
       new Set(rows.map((row) => row[grain])).size
-    } ${grain}s. Use the line chart to compare Retail, SME, and Corporate trends.`;
+    } ${grain}s. Use the line chart to compare ${segmentText} trends.`;
   }
 
   if (measure === 'rejection_rate' && spec.dimensions.includes('branch')) {
@@ -276,7 +287,7 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
     return `${String(leader[dimension])} ranks first for ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
       leader[measure] ?? null,
       MEASURE_FORMAT[measure],
-    )}. ${rows.length} rows are included.`;
+    )}. ${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} included.`;
   }
 
   return `Returned ${rows.length} rows for “${question}”.`;

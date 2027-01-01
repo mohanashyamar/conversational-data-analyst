@@ -154,6 +154,25 @@ describe('Grok analyst', () => {
     ).toThrow(QuerySecurityError);
   });
 
+  it('rejects an off-allow-list column from a mocked model response', async () => {
+    const analyst = new GrokAnalyst({
+      client: clientReturning(
+        JSON.stringify({
+          kind: 'query',
+          spec: {
+            dataset: 'customers',
+            dimensions: ['salary'],
+            measures: ['customer_count'],
+            filters: [],
+          },
+        }),
+      ),
+    });
+    const interpretation = await analyst.interpret('Show customer salaries', context);
+    expect(interpretation.kind).toBe('unsafe');
+    expect(interpretation.spec).toBeNull();
+  });
+
   it('does not call the model for raw SQL questions', async () => {
     let called = false;
     const analyst = new GrokAnalyst({

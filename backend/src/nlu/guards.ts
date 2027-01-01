@@ -1,0 +1,184 @@
+import { BRANCH_CATALOG, CITY_CATALOG } from './lexicon.js';
+import { normalizeQuestion } from './extract.js';
+
+const PLACE_STOP = new Set([
+  'the',
+  'a',
+  'an',
+  'this',
+  'that',
+  'each',
+  'every',
+  'all',
+  'our',
+  'my',
+  'q1',
+  'q2',
+  'q3',
+  'q4',
+  '2025',
+  '2026',
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+  'retail',
+  'sme',
+  'corporate',
+  'individual',
+  'personal',
+  'consumer',
+  'msme',
+  'enterprise',
+  'approved',
+  'rejected',
+  'pending',
+  'active',
+  'dormant',
+  'closed',
+  'mobile',
+  'online',
+  'atm',
+  'branch',
+  'review',
+  'first',
+  'second',
+  'half',
+  'h1',
+  'h2',
+  'last',
+  'year',
+  'quarter',
+  'month',
+  'total',
+  'overall',
+]);
+
+const PLACE_BREAK = new Set([
+  'branch',
+  'office',
+  'location',
+  'applications',
+  'application',
+  'customers',
+  'customer',
+  'onboarding',
+  'transactions',
+  'transaction',
+  'and',
+  'or',
+  'by',
+  'for',
+  'with',
+  'from',
+  'to',
+]);
+
+function knownPlaceTokens(): Set<string> {
+  const tokens = new Set<string>(['bangalore']);
+  for (const branch of BRANCH_CATALOG) {
+    for (const alias of branch.aliases) {
+      for (const part of alias.split(/\s+/)) {
+        tokens.add(part);
+      }
+    }
+  }
+  for (const city of CITY_CATALOG) {
+    tokens.add(city.toLowerCase());
+  }
+  return tokens;
+}
+
+export function findUnknownPlace(question: string): string | null {
+  const text = normalizeQuestion(question);
+  const known = knownPlaceTokens();
+
+  const namedBranch = text.match(/\b([a-z][a-z0-9-]{2,})\s+(?:branch|office|location)\b/);
+  if (namedBranch?.[1] && !known.has(namedBranch[1]) && !PLACE_STOP.has(namedBranch[1])) {
+    return namedBranch[1];
+  }
+
+  for (const match of text.matchAll(/\b(?:at|in)\s+([a-z0-9][a-z0-9\s-]{1,48})/g)) {
+    const tokens = (match[1] ?? '').split(/\s+/).filter(Boolean);
+    const placeTokens: string[] = [];
+    for (const token of tokens) {
+      if (PLACE_STOP.has(token) || PLACE_BREAK.has(token) || /^(?:20\d{2}|q[1-4])$/.test(token)) {
+        break;
+      }
+      placeTokens.push(token);
+    }
+    if (placeTokens.length === 0) continue;
+    if (placeTokens.every((token) => known.has(token))) continue;
+    if (placeTokens.some((token) => known.has(token))) continue;
+    if (placeTokens.every((token) => token.length <= 2)) continue;
+    return placeTokens.join(' ');
+  }
+
+  return null;
+}
+
+export function findInvalidTopN(question: string): number | null {
+  const text = normalizeQuestion(question);
+  const match =
+    text.match(/\btop\s+(\d+)\b/) ??
+    text.match(/\b(?:first|leading|best|biggest|largest)\s+(\d+)\b/);
+  if (!match?.[1]) return null;
+  const value = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(value) || value < 1 || value > 20) {
+    return value;
+  }
+  return null;
+}
+
+export function findUnsupportedYear(question: string): string | null {
+  const text = question.toLowerCase();
+  const negative = text.match(/-\s*((?:19|20)\d{2})\b/);
+  if (negative?.[1]) {
+    return `-${negative[1]}`;
+  }
+  for (const match of text.matchAll(/(^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
+    const year = match[2];
+    if (year && year !== '2025' && year !== '2026') {
+      return year;
+    }
+  }
+  return null;
+}
+
+export function questionGuardMessage(question: string): string | null {
+  const unknownPlace = findUnknownPlace(question);
+  if (unknownPlace) {
+    return `I do not have data for “${unknownPlace}”. Ask about one of the known branches or cities, or try a suggested question.`;
+  }
+
+  const invalidTopN = findInvalidTopN(question);
+  if (invalidTopN !== null) {
+    return `Please ask for a top-N between 1 and 20. “${invalidTopN}” is outside that range.`;
+  }
+
+  const unsupportedYear = findUnsupportedYear(question);
+  if (unsupportedYear) {
+    return `This dataset covers 2025 and 2026 only. “${unsupportedYear}” is outside that range.`;
+  }
+
+  return null;
+}

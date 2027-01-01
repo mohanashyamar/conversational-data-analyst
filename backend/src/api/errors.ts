@@ -37,6 +37,15 @@ export function sendFailure(
   res.status(status).json(body);
 }
 
+function isBodyParserError(err: unknown, type: string): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'type' in err &&
+    (err as { type?: unknown }).type === type
+  );
+}
+
 export function errorHandler(
   err: unknown,
   _req: Request,
@@ -57,6 +66,14 @@ export function errorHandler(
   }
   if (err instanceof DatabaseUnavailableError) {
     sendFailure(res, 503, err.code, err.message);
+    return;
+  }
+  if (isBodyParserError(err, 'entity.parse.failed')) {
+    sendFailure(res, 400, 'VALIDATION_ERROR', 'The request body must be valid JSON.');
+    return;
+  }
+  if (isBodyParserError(err, 'entity.too.large')) {
+    sendFailure(res, 413, 'PAYLOAD_TOO_LARGE', 'The request body is too large.');
     return;
   }
 

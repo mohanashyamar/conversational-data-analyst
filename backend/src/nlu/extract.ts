@@ -65,7 +65,17 @@ export function normalizeQuestion(question: string): string {
 }
 
 export function looksLikeSql(question: string): boolean {
-  const normalized = question.toLowerCase();
+  const normalized = question.toLowerCase().trim();
+  if (
+    /^(select|insert|update|delete|drop|alter|attach|pragma|truncate|create|replace)\b/.test(
+      normalized,
+    )
+  ) {
+    return true;
+  }
+  if (/\bupdate\b[\s\S]*\bset\b/.test(normalized) || /\bdelete\s+from\b/.test(normalized)) {
+    return true;
+  }
   return (
     /\b(select|insert|update|delete|drop|alter|attach|pragma|union)\b/.test(normalized) &&
     /\b(from|into|table|database)\b/.test(normalized)
@@ -115,7 +125,7 @@ function parseLooseDate(fragment: string, endOfPeriod: boolean): string | null {
   const iso = fragment.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
   if (iso?.[1]) return iso[1];
 
-  const yearMatch = fragment.match(/\b(2025|2026)\b/);
+  const yearMatch = fragment.match(/(?<!-)(?<!\d)(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;
   if (!year) return null;
 
@@ -159,7 +169,7 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   const ranged = extractDateRange(text);
   if (ranged) return ranged;
 
-  const yearMatch = text.match(/\b(2025|2026)\b/);
+  const yearMatch = text.match(/(?<!-)(?<!\d)(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;
   const quarterMatch = text.match(/\bq([1-4])\b/) ?? text.match(/\bquarter\s*([1-4])\b/);
   if (year && quarterMatch?.[1]) {

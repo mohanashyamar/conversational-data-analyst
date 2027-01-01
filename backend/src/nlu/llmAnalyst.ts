@@ -13,6 +13,7 @@ import {
   QuerySecurityError,
 } from '../security/allowlist.js';
 import { looksLikeSql } from './extract.js';
+import { questionGuardMessage } from './guards.js';
 import { MockAnalyst } from './mockAnalyst.js';
 import { LlmRequestError, OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
 import { closestSuggestions } from './suggestions.js';
@@ -305,6 +306,18 @@ export class LlmAnalyst implements Analyst {
         templateId: null,
         spec: null,
         rationale: 'The question looks like raw SQL. Only natural-language questions are accepted.',
+        suggestions: closestSuggestions(question),
+      };
+    }
+
+    const guardMessage = questionGuardMessage(question);
+    if (guardMessage) {
+      return {
+        kind: 'unsupported',
+        confidence: 0.2,
+        templateId: null,
+        spec: null,
+        rationale: guardMessage,
         suggestions: closestSuggestions(question),
       };
     }

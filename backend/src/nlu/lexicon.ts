@@ -50,8 +50,87 @@ export const SUGGESTED_QUESTIONS = [
   'Show customer counts by status.',
 ];
 
-export function expandSynonyms(text: string): string {
+const TYPO_VOCABULARY = [
+  'offices',
+  'office',
+  'branches',
+  'branch',
+  'locations',
+  'location',
+  'rejection',
+  'rejected',
+  'segment',
+  'segments',
+  'customers',
+  'customer',
+  'clients',
+  'client',
+  'transactions',
+  'transaction',
+  'onboarding',
+  'applications',
+  'application',
+  'approval',
+  'approved',
+  'monthly',
+  'quarterly',
+  'yearly',
+  'average',
+  'highest',
+  'retail',
+  'corporate',
+  'volume',
+  'compare',
+];
+
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: left.length + 1 }, (_, index) => index);
+  for (let column = 1; column <= right.length; column += 1) {
+    let diagonal = previous[0] ?? 0;
+    previous[0] = column;
+    for (let row = 1; row <= left.length; row += 1) {
+      const current = previous[row] ?? 0;
+      const substitution = left[row - 1] === right[column - 1] ? 0 : 1;
+      previous[row] = Math.min(
+        (previous[row] ?? 0) + 1,
+        (previous[row - 1] ?? 0) + 1,
+        diagonal + substitution,
+      );
+      diagonal = current;
+    }
+  }
+  return previous[left.length] ?? right.length;
+}
+
+export function correctTypos(text: string): string {
   return text
+    .split(' ')
+    .map((token) => {
+      if (token.length < 5 || TYPO_VOCABULARY.includes(token) || /^\d+$/.test(token)) {
+        return token;
+      }
+      const maxDistance = token.length >= 7 ? 2 : 1;
+      let best: string | null = null;
+      let bestDistance = maxDistance + 1;
+      let ties = 0;
+      for (const candidate of TYPO_VOCABULARY) {
+        if (Math.abs(candidate.length - token.length) > maxDistance) continue;
+        const distance = editDistance(token, candidate);
+        if (distance < bestDistance) {
+          best = candidate;
+          bestDistance = distance;
+          ties = 1;
+        } else if (distance === bestDistance) {
+          ties += 1;
+        }
+      }
+      return best && bestDistance <= maxDistance && ties === 1 ? best : token;
+    })
+    .join(' ');
+}
+
+export function expandSynonyms(text: string): string {
+  return correctTypos(text)
     .replace(
       /\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b|\bkyc\b/g,
       'onboarding applications',

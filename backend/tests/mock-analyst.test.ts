@@ -138,9 +138,49 @@ describe('mock analyst phrasing', () => {
   });
 
   it('still blocks raw SQL', async () => {
-    const result = await interpret('SELECT * FROM customers');
-    expect(result.kind).toBe('unsafe');
-    expect(result.spec).toBeNull();
+    for (const question of [
+      'SELECT * FROM customers',
+      'DROP TABLE customers;',
+      'customers; DELETE FROM customers',
+      'UPDATE customers SET status = "Closed"',
+    ]) {
+      const result = await interpret(question);
+      expect(result.kind, question).toBe('unsafe');
+      expect(result.spec, question).toBeNull();
+    }
+  });
+
+  it('corrects common typos instead of answering a different question', async () => {
+    const result = await interpret('Which ofices have the highest rejecton rate?');
+    expect(result.kind).toBe('query');
+    expect(result.templateId).toBe('rejection_rate_by_branch');
+  });
+
+  it('refuses unknown places, out-of-range top-N, and years outside the dataset', async () => {
+    const unknown = await interpret('How many customers are in Atlantis branch?');
+    expect(unknown.kind).toBe('unsupported');
+    expect(unknown.spec).toBeNull();
+    expect(unknown.rationale).toMatch(/Atlantis/i);
+
+    const topZero = await interpret('Show the top 0 customers by transaction value.');
+    expect(topZero.kind).toBe('unsupported');
+    expect(topZero.rationale).toMatch(/1 and 20/);
+
+    const topHuge = await interpret('Show the top 999 customers by transaction value.');
+    expect(topHuge.kind).toBe('unsupported');
+
+    const badYear = await interpret('Show monthly transaction volume for year -2025');
+    expect(badYear.kind).toBe('unsupported');
+    expect(badYear.rationale).toMatch(/2025 and 2026/);
+  });
+
+  it('maps a named branch customer count to the branch template', async () => {
+    const result = await interpret('How many customers are at Mumbai Fort?');
+    expect(result.kind).toBe('query');
+    expect(result.templateId).toBe('customers_by_branch');
+    expect(result.spec?.filters).toEqual(
+      expect.arrayContaining([{ field: 'branch', op: 'eq', value: 'Mumbai Fort' }]),
+    );
   });
 
   it('compiles every catalog template', () => {

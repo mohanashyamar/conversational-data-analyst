@@ -48,8 +48,9 @@ The app has three interpreters behind the same `Analyst` interface: mock, xAI Gr
 - month / quarter / year groupings
 - date-range, branch, and segment filters
 - top-N with a varying N (`top 3`, `top ten`)
+- common typos such as “ofices” and “rejecton”
 
-If confidence is low, the mock path does not guess. It returns the closest supported questions.
+If confidence is low, the mock path does not guess. It returns the closest supported questions. Unknown branches, a top-N outside 1–20, and years outside 2025–2026 are refused with a short explanation instead of being answered as a different question.
 
 Real providers share one code path: base URL + model + API key → chat completions → strict JSON `QuerySpec` (never SQL) → allow-list validation → parameterized read-only `SELECT`. JSON parsing strips code fences, extracts the first balanced object, and validates before use.
 

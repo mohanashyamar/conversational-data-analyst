@@ -1,0 +1,118 @@
+import type {
+  DatasetId,
+  DimensionId,
+  FilterField,
+  MeasureId,
+} from '@cda/shared';
+
+export const ALLOWED_TABLES = [
+  'branches',
+  'customers',
+  'onboarding_applications',
+  'transactions',
+] as const;
+
+export type AllowedTable = (typeof ALLOWED_TABLES)[number];
+
+export const ALLOWED_COLUMNS: Record<AllowedTable, readonly string[]> = {
+  branches: ['id', 'code', 'name', 'city', 'region'],
+  customers: ['id', 'customer_number', 'full_name', 'segment', 'branch_id', 'onboarded_at', 'status'],
+  onboarding_applications: [
+    'id',
+    'application_number',
+    'applicant_name',
+    'segment',
+    'branch_id',
+    'submitted_at',
+    'decided_at',
+    'status',
+    'rejection_reason',
+  ],
+  transactions: [
+    'id',
+    'transaction_ref',
+    'customer_id',
+    'branch_id',
+    'amount',
+    'currency',
+    'txn_type',
+    'channel',
+    'occurred_at',
+  ],
+};
+
+export const DATASET_TABLE: Record<DatasetId, AllowedTable> = {
+  onboarding: 'onboarding_applications',
+  transactions: 'transactions',
+  customers: 'customers',
+  branches: 'branches',
+};
+
+export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
+  onboarding: ['month', 'segment', 'branch', 'status', 'city', 'rejection_reason'],
+  transactions: ['month', 'segment', 'branch', 'customer', 'channel', 'city'],
+  customers: ['segment', 'branch', 'status', 'city', 'month'],
+  branches: ['branch', 'city'],
+};
+
+export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
+  onboarding: [
+    'application_count',
+    'approved_count',
+    'rejected_count',
+    'pending_count',
+    'rejection_rate',
+    'approval_rate',
+  ],
+  transactions: ['transaction_count', 'transaction_value', 'avg_transaction_value'],
+  customers: ['customer_count'],
+  branches: ['customer_count'],
+};
+
+export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
+  onboarding: ['segment', 'branch', 'status', 'date', 'city'],
+  transactions: ['segment', 'branch', 'date', 'channel', 'city'],
+  customers: ['segment', 'branch', 'status', 'date', 'city'],
+  branches: ['city', 'branch'],
+};
+
+export const ALLOWED_SEGMENTS = ['Retail', 'SME', 'Corporate'] as const;
+export const ALLOWED_APP_STATUSES = ['approved', 'rejected', 'pending'] as const;
+export const ALLOWED_CUSTOMER_STATUSES = ['Active', 'Dormant', 'Closed'] as const;
+export const ALLOWED_CHANNELS = ['branch', 'mobile', 'online', 'atm'] as const;
+
+export const MAX_LIMIT = 50;
+export const MAX_FILTER_VALUES = 12;
+
+const FORBIDDEN_SQL =
+  /\b(insert|update|delete|drop|alter|attach|detach|pragma|replace|create|grant|vacuum|reindex|into|exec|execute)\b/i;
+
+export function isAllowedTable(value: string): value is AllowedTable {
+  return (ALLOWED_TABLES as readonly string[]).includes(value);
+}
+
+export function isAllowedColumn(table: AllowedTable, column: string): boolean {
+  return ALLOWED_COLUMNS[table].includes(column);
+}
+
+export function assertSelectOnly(sql: string): void {
+  const trimmed = sql.trim();
+  if (!/^select\b/i.test(trimmed)) {
+    throw new QuerySecurityError('Only SELECT statements may be executed.');
+  }
+  if (trimmed.includes(';') || trimmed.includes('--') || trimmed.includes('/*')) {
+    throw new QuerySecurityError('Query text contains disallowed punctuation or comments.');
+  }
+  if (FORBIDDEN_SQL.test(trimmed)) {
+    throw new QuerySecurityError('Query text contains a disallowed SQL keyword.');
+  }
+}
+
+export class QuerySecurityError extends Error {
+  readonly code = 'QUERY_REJECTED';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'QuerySecurityError';
+  }
+}

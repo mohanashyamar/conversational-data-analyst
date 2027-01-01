@@ -1,0 +1,156 @@
+import { z } from 'zod';
+import type { QuerySpec } from '@cda/shared';
+import {
+  ALLOWED_APP_STATUSES,
+  ALLOWED_CHANNELS,
+  ALLOWED_CUSTOMER_STATUSES,
+  ALLOWED_SEGMENTS,
+  DATASET_DIMENSIONS,
+  DATASET_FILTERS,
+  DATASET_MEASURES,
+  MAX_FILTER_VALUES,
+  MAX_LIMIT,
+  QuerySecurityError,
+} from '../security/allowlist.js';
+
+const datasetSchema = z.enum(['onboarding', 'transactions', 'customers', 'branches']);
+const dimensionSchema = z.enum([
+  'month',
+  'segment',
+  'branch',
+  'status',
+  'customer',
+  'channel',
+  'city',
+  'rejection_reason',
+]);
+const measureSchema = z.enum([
+  'application_count',
+  'approved_count',
+  'rejected_count',
+  'pending_count',
+  'rejection_rate',
+  'approval_rate',
+  'transaction_count',
+  'transaction_value',
+  'avg_transaction_value',
+  'customer_count',
+]);
+const filterFieldSchema = z.enum(['segment', 'branch', 'status', 'date', 'channel', 'city']);
+const filterOpSchema = z.enum(['eq', 'in', 'gte', 'lte']);
+
+const filterValueSchema = z.union([
+  z.string().min(1).max(80),
+  z.number().finite(),
+  z.array(z.union([z.string().min(1).max(80), z.number().finite()])).min(1).max(MAX_FILTER_VALUES),
+]);
+
+export const querySpecSchema = z
+  .object({
+    dataset: datasetSchema,
+    dimensions: z.array(dimensionSchema).max(3),
+    measures: z.array(measureSchema).min(1).max(4),
+    filters: z
+      .array(
+        z.object({
+          field: filterFieldSchema,
+          op: filterOpSchema,
+          value: filterValueSchema,
+        }),
+      )
+      .max(8),
+    orderBy: z
+      .object({
+        measure: measureSchema.optional(),
+        dimension: dimensionSchema.optional(),
+        direction: z.enum(['asc', 'desc']),
+      })
+      .optional(),
+    limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+  })
+  .strict();
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function asStringList(value: QuerySpec['filters'][number]['value']): string[] {
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+  return [String(value)];
+}
+
+function assertAllowedValues(field: string, values: string[], allowed: readonly string[]): void {
+  for (const value of values) {
+    if (!allowed.includes(value)) {
+      throw new QuerySecurityError(`Filter value "${value}" is not allowed for ${field}.`);
+    }
+  }
+}
+
+export function validateQuerySpec(input: unknown): QuerySpec {
+  const parsed = querySpecSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new QuerySecurityError('Query specification failed validation.');
+  }
+
+  const spec = parsed.data as QuerySpec;
+  const allowedDimensions = DATASET_DIMENSIONS[spec.dataset];
+  const allowedMeasures = DATASET_MEASURES[spec.dataset];
+  const allowedFilters = DATASET_FILTERS[spec.dataset];
+
+  for (const dimension of spec.dimensions) {
+    if (!allowedDimensions.includes(dimension)) {
+      throw new QuerySecurityError(
+        `Dimension "${dimension}" is not allowed on dataset "${spec.dataset}".`,
+      );
+    }
+  }
+
+  for (const measure of spec.measures) {
+    if (!allowedMeasures.includes(measure)) {
+      throw new QuerySecurityError(
+        `Measure "${measure}" is not allowed on dataset "${spec.dataset}".`,
+      );
+    }
+  }
+
+  for (const filter of spec.filters) {
+    if (!allowedFilters.includes(filter.field)) {
+      throw new QuerySecurityError(
+        `Filter "${filter.field}" is not allowed on dataset "${spec.dataset}".`,
+      );
+    }
+
+    if (filter.field === 'date') {
+      if (filter.op !== 'gte' && filter.op !== 'lte') {
+        throw new QuerySecurityError('Date filters only support gte and lte.');
+      }
+      if (typeof filter.value !== 'string' || !ISO_DATE.test(filter.value)) {
+        throw new QuerySecurityError('Date filters must use YYYY-MM-DD values.');
+      }
+      continue;
+    }
+
+    if (filter.op !== 'eq' && filter.op !== 'in') {
+      throw new QuerySecurityError(`Filter "${filter.field}" only supports eq and in.`);
+    }
+
+    const values = asStringList(filter.value);
+    if (filter.field === 'segment') assertAllowedValues('segment', values, ALLOWED_SEGMENTS);
+    if (filter.field === 'channel') assertAllowedValues('channel', values, ALLOWED_CHANNELS);
+    if (filter.field === 'status') {
+      const allowed =
+        spec.dataset === 'customers' ? ALLOWED_CUSTOMER_STATUSES : ALLOWED_APP_STATUSES;
+      assertAllowedValues('status', values, allowed);
+    }
+  }
+
+  if (spec.orderBy?.measure && !spec.measures.includes(spec.orderBy.measure)) {
+    throw new QuerySecurityError('orderBy.measure must be one of the selected measures.');
+  }
+  if (spec.orderBy?.dimension && !spec.dimensions.includes(spec.orderBy.dimension)) {
+    throw new QuerySecurityError('orderBy.dimension must be one of the selected dimensions.');
+  }
+
+  return spec;
+}

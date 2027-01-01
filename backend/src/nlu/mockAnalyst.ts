@@ -391,12 +391,13 @@ export class MockAnalyst implements Analyst {
     const best = ranked[0];
     if (!best || best.score < 0.55) {
       const suggestions = closestSuggestions(text);
+      const closest = (suggestions[0] ?? 'see the suggestions').replace(/[.?!]+$/, '');
       return {
         kind: 'unsupported',
         confidence: best?.score ?? 0,
         templateId: null,
         spec: null,
-        rationale: `I could not map that question with enough confidence. Closest supported analysis: ${suggestions[0] ?? 'see the suggestions'}.`,
+        rationale: `I could not map that question with enough confidence. Closest supported analysis: ${closest}.`,
         suggestions,
       };
     }

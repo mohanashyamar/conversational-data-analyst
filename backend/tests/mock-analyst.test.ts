@@ -128,7 +128,13 @@ describe('mock analyst phrasing', () => {
     expect(result.kind).toBe('unsupported');
     expect(result.suggestions.length).toBeGreaterThan(0);
     expect(result.rationale.toLowerCase()).toMatch(/closest|supported/);
+    expect(result.rationale).not.toMatch(/\.\./);
     expect(result.suggestions.join(' ').toLowerCase()).toMatch(/reject/);
+
+    const unrelated = await interpret('What is the weather today?');
+    expect(unrelated.kind).toBe('unsupported');
+    expect(unrelated.rationale).not.toMatch(/\.\./);
+    expect(unrelated.rationale).toMatch(/Closest supported analysis: .+\.$/);
   });
 
   it('still blocks raw SQL', async () => {

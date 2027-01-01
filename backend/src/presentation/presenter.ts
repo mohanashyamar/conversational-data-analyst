@@ -169,28 +169,52 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
     return undefined;
   }
 
+  if (
+    spec.dimensions.length > 2 &&
+    (primary === 'rejection_rate' ||
+      primary === 'approval_rate' ||
+      primary === 'avg_transaction_value')
+  ) {
+    return undefined;
+  }
+
   const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
     spec.dimensions.includes(dimension),
   );
-  const seriesDim = spec.dimensions.find((dimension) => dimension !== timeDim);
+  const seriesDims = spec.dimensions.filter((dimension) => dimension !== timeDim);
+  const seriesKeyFor = (row: QueryRow) =>
+    seriesDims.map((dimension) => String(row[dimension] ?? 'Unknown')).join(' – ') || 'Total';
 
-  if (timeDim && seriesDim) {
-    const periods = [...new Set(rows.map((row) => String(row[timeDim] ?? '')))].sort();
-    const seriesKeys = [...new Set(rows.map((row) => String(row[seriesDim] ?? 'Unknown')))];
+  if ((timeDim && seriesDims.length > 0) || spec.dimensions.length > 2) {
+    const axis = timeDim ?? spec.dimensions[0] ?? 'label';
+    const periods = [...new Set(rows.map((row) => String(row[axis] ?? '')))].sort();
+    const seriesKeys = [
+      ...new Set(
+        rows.map((row) =>
+          timeDim ? seriesKeyFor(row) : String(row[spec.dimensions[1] ?? ''] ?? 'Total'),
+        ),
+      ),
+    ];
     const data = periods.map((period) => {
-      const point: Record<string, string | number> = { [timeDim]: formatPeriod(period) };
+      const point: Record<string, string | number> = {
+        [axis]: timeDim ? formatPeriod(period) : period,
+      };
       for (const key of seriesKeys) {
-        const match = rows.find(
-          (row) => String(row[timeDim]) === period && String(row[seriesDim] ?? 'Unknown') === key,
-        );
-        point[key] = asNumber(match?.[primary]);
+        const match = rows.find((row) => {
+          if (String(row[axis] ?? '') !== period) return false;
+          if (timeDim) return seriesKeyFor(row) === key;
+          return String(row[spec.dimensions[1] ?? ''] ?? 'Total') === key;
+        });
+        if (match && match[primary] !== null && match[primary] !== undefined) {
+          point[key] = asNumber(match[primary]);
+        }
       }
       return point;
     });
     return {
       kind: 'line',
-      xKey: timeDim,
-      xLabel: DIMENSION_LABEL[timeDim] ?? 'Period',
+      xKey: axis,
+      xLabel: DIMENSION_LABEL[axis] ?? 'Category',
       yLabel: MEASURE_LABEL[primary],
       valueFormat,
       series: seriesKeys.map((key) => ({ key, label: key })),
@@ -348,23 +372,33 @@ function buildAnswerText(
     spec.filters.some((filter) => filter.field === 'segment') &&
     spec.dimensions.includes('segment')
   ) {
-    const parts = rows.map(
-      (row) =>
-        `${String(row.segment)}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`,
-    );
+    const parts = rows.map((row) => {
+      const label = spec.dimensions
+        .map((dimension) => String(row[dimension] ?? ''))
+        .filter(Boolean)
+        .join(' · ');
+      return `${label}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`;
+    });
     return `Comparison: ${parts.join(' · ')}.`;
   }
 
   if (spec.dimensions.includes('customer')) {
-    const top = rows[0];
-    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
+    const direction = spec.orderBy?.direction === 'asc' ? 'asc' : 'desc';
+    const ranked = [...rows].sort((left, right) =>
+      direction === 'asc'
+        ? asNumber(left[measure]) - asNumber(right[measure])
+        : asNumber(right[measure]) - asNumber(left[measure]),
+    );
+    const top = ranked[0];
     const count = top?.transaction_count;
     const countText =
       count === undefined || count === null
         ? ''
         : ` across ${formatNumber(asNumber(count))} transactions`;
-    return `${String(top?.customer ?? 'The top customer')} has the ${direction} transaction value at ${formatCurrency(
-      asNumber(top?.transaction_value),
+    const rankWord = direction === 'asc' ? 'lowest' : 'highest';
+    return `${String(top?.customer ?? 'The top customer')} has the ${rankWord} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+      top?.[measure] ?? null,
+      MEASURE_FORMAT[measure],
     )}${countText}. The table lists ${rows.length} customers.`;
   }
 
@@ -411,11 +445,20 @@ function buildAnswerText(
     )}. The chart covers ${new Set(rows.map((row) => row[timeDim])).size} ${timeDim}s.`;
   }
 
-  const leader = rows[0];
-  const dimension = spec.dimensions[0];
-  if (leader && dimension) {
-    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
-    return `${String(leader[dimension])} has the ${direction} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+  const direction = spec.orderBy?.direction === 'asc' ? 'asc' : 'desc';
+  const ranked = [...rows].sort((left, right) =>
+    direction === 'asc'
+      ? asNumber(left[measure]) - asNumber(right[measure])
+      : asNumber(right[measure]) - asNumber(left[measure]),
+  );
+  const leader = ranked[0];
+  if (leader && spec.dimensions.length > 0) {
+    const label = spec.dimensions
+      .map((dimension) => String(leader[dimension] ?? ''))
+      .filter(Boolean)
+      .join(' · ');
+    const rankWord = direction === 'asc' ? 'lowest' : 'highest';
+    return `${label} has the ${rankWord} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
       leader[measure] ?? null,
       MEASURE_FORMAT[measure],
     )}. ${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} included.`;
@@ -451,8 +494,6 @@ function collectResultNumbers(
   add(rows.length);
   if (totalCount !== undefined) add(totalCount);
   if (spec.limit !== undefined) add(spec.limit);
-  add(0);
-  add(1);
   if (spec.dimensions.includes('segment') && spec.dimensions.includes('year')) {
     const years = [...new Set(rows.map((row) => String(row.year ?? '')))].sort();
     const latest = years[years.length - 1];
@@ -460,10 +501,12 @@ function collectResultNumbers(
     if (latest && previous) {
       for (const segment of new Set(rows.map((row) => String(row.segment ?? '')))) {
         const before = asNumber(
-          rows.find((row) => row.segment === segment && String(row.year) === previous)?.customer_count,
+          rows.find((row) => row.segment === segment && String(row.year) === previous)
+            ?.customer_count,
         );
         const after = asNumber(
-          rows.find((row) => row.segment === segment && String(row.year) === latest)?.customer_count,
+          rows.find((row) => row.segment === segment && String(row.year) === latest)
+            ?.customer_count,
         );
         if (before > 0) add(Number((((after - before) / before) * 100).toFixed(1)));
       }
@@ -598,6 +641,19 @@ export function presentAnswer(args: {
   if (args.followUps && args.followUps.length > 0) answer.followUps = args.followUps;
   if (args.provider) answer.provider = args.provider;
   if (args.providerLabel) answer.providerLabel = args.providerLabel;
+  answer.resultRows = args.rows.slice(0, 10);
+  answer.querySummary = [
+    args.spec.dataset,
+    ...args.spec.filters.map((filter) => `${filter.field} ${filter.op} ${String(filter.value)}`),
+    args.spec.dimensions.length > 0 ? `by ${args.spec.dimensions.join(', ')}` : 'total',
+  ].join(' · ');
+  answer.evidence = args.assumptions?.some((item) => item.startsWith('Used a default'))
+    ? 'assumed a default'
+    : 'clear';
+  answer.explanation.evidence = answer.evidence;
+  answer.explanation.metricDefinition = args.spec.measures
+    .map((measure) => MEASURE_LABEL[measure])
+    .join(', ');
   return answer;
 }
 

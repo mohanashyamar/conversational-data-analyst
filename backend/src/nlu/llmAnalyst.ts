@@ -171,7 +171,9 @@ function coerceSpec(input: unknown): unknown {
   }
   record.dimensions = asStringList(record.dimensions);
   record.measures = asStringList(record.measures);
-  if (!Array.isArray(record.filters)) record.filters = [];
+  if (record.filters === undefined || record.filters === null) record.filters = [];
+  if (record.orderBy === null) delete record.orderBy;
+  if (typeof record.limit === 'number' && record.limit > 50) record.limit = 50;
   if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);
   if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
   if (typeof record.topN !== 'undefined') record.topN = coerceNumber(record.topN);
@@ -187,7 +189,7 @@ function coerceSpec(input: unknown): unknown {
     record.filters = filters;
   }
 
-  if (record.intent === 'list' || (Array.isArray(record.columns) && record.columns.length > 0)) {
+  if (record.intent === 'list') {
     record.intent = 'list';
     record.dimensions = [];
     record.measures = [];

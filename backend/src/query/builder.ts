@@ -45,11 +45,27 @@ const MEASURE_SQL: Record<MeasureId, string> = {
   customer_count: 'COUNT(*)',
 };
 
+function dateColumnFor(
+  dataset: DatasetId,
+  spec: QuerySpec,
+  fallback: string | null,
+): string | null {
+  if (dataset === 'onboarding' && spec.dateField === 'decided') return 'a.decided_at';
+  if (dataset === 'onboarding') return 'a.submitted_at';
+  return fallback;
+}
+
 function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
   const needsBranch =
     spec.dimensions.includes('branch') ||
     spec.dimensions.includes('city') ||
-    spec.filters.some((filter) => filter.field === 'branch' || filter.field === 'city');
+    spec.filters.some(
+      (filter) => filter.field === 'branch' || filter.field === 'city' || filter.field === 'region',
+    ) ||
+    (spec.shareOf?.filters.some(
+      (filter) => filter.field === 'branch' || filter.field === 'city' || filter.field === 'region',
+    ) ??
+      false);
   const needsCustomer =
     dataset === 'transactions' &&
     (spec.dimensions.includes('segment') ||
@@ -67,7 +83,7 @@ function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
         ? 'onboarding_applications a JOIN branches b ON b.id = a.branch_id'
         : 'onboarding_applications a',
       alias: 'a',
-      dateColumn: 'a.submitted_at',
+      dateColumn: dateColumnFor('onboarding', spec, 'a.submitted_at'),
       tables: needsBranch ? ['onboarding_applications', 'branches'] : ['onboarding_applications'],
     };
   }
@@ -178,6 +194,14 @@ function filterColumn(
       return 'c.full_name';
     case 'customer_number':
       return 'c.customer_number';
+    case 'amount':
+      return 't.amount';
+    case 'txn_type':
+      return 't.txn_type';
+    case 'rejection_reason':
+      return 'a.rejection_reason';
+    case 'region':
+      return 'b.region';
     case 'date':
       if (!dateColumn) {
         throw new QuerySecurityError('Date filters are not available for this dataset.');
@@ -214,7 +238,7 @@ function compileFilter(
     params.push(value);
   }
   const placeholders = values.map(() => '?').join(', ');
-  return `${column} IN (${placeholders})`;
+  return `${column} ${filter.op === 'nin' ? 'NOT IN' : 'IN'} (${placeholders})`;
 }
 
 function templateMeta(spec: QuerySpec): { templateId: string; templateLabel: string } {
@@ -443,9 +467,15 @@ export function compileQuery(input: unknown): CompiledQuery {
     compileFilter(spec.dataset, filter, plan.dateColumn, params),
   );
 
-  if (spec.dimensions.includes('rejection_reason')) {
+  if (
+    spec.dimensions.includes('rejection_reason') ||
+    spec.filters.some((filter) => filter.field === 'rejection_reason')
+  ) {
     whereParts.push(`a.status = 'rejected'`);
     whereParts.push('a.rejection_reason IS NOT NULL');
+  }
+  if (spec.dateField === 'decided') {
+    whereParts.push('a.decided_at IS NOT NULL');
   }
 
   let sql = `SELECT ${selectParts.join(', ')} FROM ${plan.fromSql}`;

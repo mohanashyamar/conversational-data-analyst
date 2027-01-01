@@ -61,8 +61,20 @@ export type MeasureId =
   | 'customer_count';
 
 export type FilterField =
-  'segment' | 'branch' | 'status' | 'date' | 'channel' | 'city' | 'customer' | 'customer_number';
-export type FilterOp = 'eq' | 'in' | 'gte' | 'lte';
+  | 'segment'
+  | 'branch'
+  | 'status'
+  | 'date'
+  | 'channel'
+  | 'city'
+  | 'customer'
+  | 'customer_number'
+  | 'amount'
+  | 'txn_type'
+  | 'rejection_reason'
+  | 'region';
+export type FilterOp = 'eq' | 'in' | 'nin' | 'gte' | 'lte';
+export type DateField = 'submitted' | 'decided' | 'onboarded' | 'occurred';
 
 export interface QueryFilter {
   field: FilterField;
@@ -85,12 +97,18 @@ export interface QuerySpec {
   };
   limit?: number;
   offset?: number;
+  dateField?: DateField;
+  shareOf?: {
+    filters: QueryFilter[];
+  };
+  unhandledConstraints?: string[];
 }
 
 export interface ConversationTurn {
   question: string;
   answerText?: string;
   spec?: QuerySpec | null;
+  resultRows?: Array<Record<string, string | number | null>>;
 }
 
 export interface ApiMeta {
@@ -166,6 +184,8 @@ export interface QueryExplanation {
   confidence: number;
   interpretation: string;
   sqlPreview: string;
+  evidence?: string;
+  metricDefinition?: string;
 }
 
 export type AnswerStatus = 'answered' | 'unsupported' | 'unsafe' | 'clarify' | 'chat';
@@ -195,6 +215,10 @@ export interface AnalystAnswer {
   provider?: AiProviderId;
   providerLabel?: string;
   spec?: QuerySpec | null;
+  evidence?: string;
+  backupWarning?: string;
+  resultRows?: Array<Record<string, string | number | null>>;
+  querySummary?: string;
 }
 
 export interface SuggestionItem {

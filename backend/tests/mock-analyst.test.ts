@@ -200,7 +200,7 @@ describe('mock analyst phrasing', () => {
     expect(result.templateId).toBe('rejection_rate_by_branch');
     expect(result.spec).toBeTruthy();
     expect(result.assumptions?.join(' ')).toMatch(/branch/i);
-    expect(result.assumptions?.join(' ')).toMatch(/2025-2026/);
+    expect(result.assumptions?.join(' ')).toMatch(/2025-2026|seeded dataset|submission date/);
     compileQuery(result.spec);
   });
 

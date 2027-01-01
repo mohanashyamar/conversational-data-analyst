@@ -6,7 +6,10 @@ import {
   ALLOWED_CHANNELS,
   ALLOWED_CITIES,
   ALLOWED_CUSTOMER_STATUSES,
+  ALLOWED_REGIONS,
+  ALLOWED_REJECTION_REASONS,
   ALLOWED_SEGMENTS,
+  ALLOWED_TXN_TYPES,
   DATASET_DIMENSIONS,
   DATASET_FILTERS,
   DATASET_LIST_COLUMNS,
@@ -53,8 +56,12 @@ const filterFieldSchema = z.enum([
   'city',
   'customer',
   'customer_number',
+  'amount',
+  'txn_type',
+  'rejection_reason',
+  'region',
 ]);
-const filterOpSchema = z.enum(['eq', 'in', 'gte', 'lte']);
+const filterOpSchema = z.enum(['eq', 'in', 'nin', 'gte', 'lte']);
 const listColumnSchema = z.enum([
   'customer_number',
   'full_name',
@@ -114,6 +121,21 @@ export const querySpecSchema = z
       .optional(),
     limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
     offset: z.number().int().min(0).max(MAX_LIST_OFFSET).optional(),
+    dateField: z.enum(['submitted', 'decided', 'onboarded', 'occurred']).optional(),
+    shareOf: z
+      .object({
+        filters: z
+          .array(
+            z.object({
+              field: filterFieldSchema,
+              op: filterOpSchema,
+              value: filterValueSchema,
+            }),
+          )
+          .max(8),
+      })
+      .optional(),
+    unhandledConstraints: z.array(z.string().min(1).max(200)).max(6).optional(),
   })
   .strip();
 
@@ -145,6 +167,14 @@ export function validateQuerySpec(input: unknown): QuerySpec {
   }
 
   const spec = parsed.data as QuerySpec;
+  if (spec.unhandledConstraints && spec.unhandledConstraints.length > 0) {
+    throw new QuerySecurityError(
+      `The plan left constraints unhandled: ${spec.unhandledConstraints.join('; ')}`,
+    );
+  }
+  if (spec.dataset === 'branches' && spec.measures.includes('customer_count')) {
+    spec.dataset = 'customers';
+  }
   const intent = spec.intent ?? 'aggregate';
   const allowedDimensions = DATASET_DIMENSIONS[spec.dataset];
   const allowedMeasures = DATASET_MEASURES[spec.dataset];
@@ -222,8 +252,18 @@ export function validateQuerySpec(input: unknown): QuerySpec {
       continue;
     }
 
-    if (filter.op !== 'eq' && filter.op !== 'in') {
-      throw new QuerySecurityError(`Filter "${filter.field}" only supports eq and in.`);
+    if (filter.field === 'amount') {
+      if (filter.op !== 'gte' && filter.op !== 'lte' && filter.op !== 'eq') {
+        throw new QuerySecurityError('Amount filters support eq, gte, and lte.');
+      }
+      if (typeof filter.value !== 'number' || !Number.isFinite(filter.value) || filter.value < 0) {
+        throw new QuerySecurityError('Amount filters must use a non-negative number.');
+      }
+      continue;
+    }
+
+    if (filter.op !== 'eq' && filter.op !== 'in' && filter.op !== 'nin') {
+      throw new QuerySecurityError(`Filter "${filter.field}" only supports eq, in, and nin.`);
     }
 
     const values = asStringList(filter.value);
@@ -236,6 +276,11 @@ export function validateQuerySpec(input: unknown): QuerySpec {
         spec.dataset === 'customers' ? ALLOWED_CUSTOMER_STATUSES : ALLOWED_APP_STATUSES;
       assertAllowedValues('status', values, allowed);
     }
+    if (filter.field === 'txn_type') assertAllowedValues('txn_type', values, ALLOWED_TXN_TYPES);
+    if (filter.field === 'rejection_reason') {
+      assertAllowedValues('rejection_reason', values, ALLOWED_REJECTION_REASONS);
+    }
+    if (filter.field === 'region') assertAllowedValues('region', values, ALLOWED_REGIONS);
     if (filter.field === 'customer' || filter.field === 'customer_number') {
       for (const value of values) {
         if (value.length < 2 || value.length > 80 || /['";]|--|\/\*/.test(value)) {
@@ -243,6 +288,16 @@ export function validateQuerySpec(input: unknown): QuerySpec {
             `Filter value "${value}" is not allowed for ${filter.field}.`,
           );
         }
+      }
+    }
+  }
+
+  if (spec.shareOf) {
+    for (const filter of spec.shareOf.filters) {
+      if (!allowedFilters.includes(filter.field) && filter.field !== 'date') {
+        throw new QuerySecurityError(
+          `Share filter "${filter.field}" is not allowed on dataset "${spec.dataset}".`,
+        );
       }
     }
   }

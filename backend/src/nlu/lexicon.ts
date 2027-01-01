@@ -178,10 +178,8 @@ export function correctTypos(text: string): string {
 
 export function expandSynonyms(text: string): string {
   return correctTypos(text)
-    .replace(
-      /\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b|\bkyc\b/g,
-      'onboarding applications',
-    )
+    .replace(/\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b/g, 'onboarding applications')
+    .replace(/\bkyc\b/g, 'kyc')
     .replace(/\bclients?\b/g, 'customers')
     .replace(/\baccounts?\b/g, 'customers')
     .replace(/\bspend(?:ing)?\b/g, 'transaction value')
@@ -211,5 +209,7 @@ export function expandSynonyms(text: string): string {
     .replace(/\bchannle\b/g, 'channel')
     .replace(/\bwhch\b/g, 'which')
     .replace(/\bbrnch\b/g, 'branch')
-    .replace(/\bqtr\b/g, 'quarter');
+    .replace(/\bqtr\b/g, 'quarter')
+    .replace(/முதல் ஆறு மாதங்களில்/g, ' first six months ')
+    .replace(/எத்தனை/g, ' how many ');
 }

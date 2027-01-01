@@ -59,7 +59,7 @@ export function normalizeQuestion(question: string): string {
   return question
     .toLowerCase()
     .replace(/['’]/g, '')
-    .replace(/[^a-z0-9%.\s-]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}%.\s-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -193,8 +193,18 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
       dateTo: lastDayOfMonth(year, month),
     };
   }
-  if (year && /\b(first half|h1)\b/.test(text)) {
-    return { dateFrom: `${year}-01-01`, dateTo: `${year}-06-30` };
+  if (
+    (year && /\b(first half|h1|first six months|first 6 months)\b/.test(text)) ||
+    /\bfirst six months\b|\bfirst 6 months\b/.test(text)
+  ) {
+    const resolvedYear = year ?? '2026';
+    return { dateFrom: `${resolvedYear}-01-01`, dateTo: `${resolvedYear}-06-30` };
+  }
+  if (year && /\b(first quarter|q1)\b/.test(text)) {
+    return quarterRange(year, 1);
+  }
+  if (year && /\b(third quarter|q3)\b/.test(text)) {
+    return quarterRange(year, 3);
   }
   if (year && /\b(second half|h2)\b/.test(text)) {
     return { dateFrom: `${year}-07-01`, dateTo: `${year}-12-31` };

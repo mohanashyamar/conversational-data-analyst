@@ -81,9 +81,7 @@ export async function answerQuestion(
     const rows = executeCompiledQuery(compiled);
     const totalCount = executeCompiledCount(compiled);
     const templateId = interpretation.templateId ?? compiled.templateId;
-    const assumptions =
-      interpretation.assumptions ??
-      buildAssumptions(question, templateId, interpretation.spec, false);
+    const assumptions = buildAssumptions(question, templateId, interpretation.spec, false);
     const followUps =
       interpretation.followUps ??
       (interpretation.suggestions.length > 0
@@ -102,6 +100,27 @@ export async function answerQuestion(
       ...(totalCount !== undefined ? { totalCount } : {}),
       ...providerFields,
     });
+    if (interpretation.spec.shareOf) {
+      const shareSpec = {
+        dataset: interpretation.spec.dataset,
+        dimensions: [],
+        measures: interpretation.spec.measures,
+        filters: interpretation.spec.shareOf.filters,
+      };
+      const shareRows = executeCompiledQuery(compileQuery(shareSpec));
+      const part = Number(rows[0]?.[interpretation.spec.measures[0] ?? ''] ?? 0);
+      const whole = Number(shareRows[0]?.[interpretation.spec.measures[0] ?? ''] ?? 0);
+      if (whole > 0) {
+        const pct = (part / whole) * 100;
+        answer.answerText = `${answer.answerText} That is ${part} of ${whole} (${pct.toFixed(2)}%).`;
+      }
+    }
+    if (interpretation.rationale.toLowerCase().includes('mock interpreter')) {
+      answer.evidence = 'answered by backup';
+      answer.backupWarning =
+        'A live model was unavailable, so this answer came from the backup interpreter.';
+      answer.explanation.evidence = answer.evidence;
+    }
     cache.set(key, answer);
     return { answer, cached: false };
   } catch (error) {

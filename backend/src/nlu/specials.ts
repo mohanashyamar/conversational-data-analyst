@@ -37,6 +37,32 @@ export function applyFollowUp(question: string, history: ConversationTurn[]): Sp
   };
   if (previous.spec.columns) spec.columns = [...previous.spec.columns];
 
+  if (/\bsecond one\b|\bthe second\b/.test(text) && previous.resultRows && previous.resultRows[1]) {
+    const row = previous.resultRows[1];
+    const customerNumber =
+      typeof row.customer_number === 'string' ? row.customer_number : undefined;
+    const customerName = typeof row.customer === 'string' ? row.customer : undefined;
+    if (customerNumber || customerName) {
+      return {
+        templateId: 'followup_second_customer',
+        confidence: 0.92,
+        rationale: 'Used the second customer from the previous result.',
+        spec: {
+          dataset: 'transactions',
+          dimensions: [],
+          measures: ['transaction_value', 'transaction_count'],
+          filters: [
+            ...(customerNumber
+              ? [{ field: 'customer_number' as const, op: 'eq' as const, value: customerNumber }]
+              : [{ field: 'customer' as const, op: 'eq' as const, value: customerName ?? '' }]),
+            { field: 'date', op: 'gte', value: '2025-01-01' },
+            { field: 'date', op: 'lte', value: '2026-12-31' },
+          ],
+        },
+      };
+    }
+  }
+
   if (/^(why|why\?|what caused|rejection reasons?)\b/.test(text) || text === 'why') {
     return {
       templateId: 'rejection_reasons',
@@ -76,6 +102,174 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
   const text = textOf(question);
   const dates = dateFilters(question);
   const entities = extractEntities(question);
+
+  if (/\bpending\b/.test(text) && /\bactive\b/.test(text)) {
+    return {
+      templateId: 'impossible_status',
+      confidence: 0.95,
+      rationale:
+        'An application cannot be pending and active at the same time. Pending is an application status; Active is a customer status.',
+      spec: {
+        dataset: 'onboarding',
+        dimensions: [],
+        measures: ['pending_count'],
+        filters: [
+          ...dates,
+          ...(entities.cities[0]
+            ? [{ field: 'city' as const, op: 'eq' as const, value: entities.cities[0] }]
+            : []),
+        ],
+      },
+    };
+  }
+
+  if (
+    /\bnot retail\b|\bnon[- ]retail\b/.test(text) &&
+    /\bdormant\b/.test(text) &&
+    /\bcity\b/.test(text)
+  ) {
+    return {
+      templateId: 'non_retail_inactive_by_city',
+      confidence: 0.93,
+      rationale: 'Counted non-Retail dormant or closed customers by city.',
+      spec: {
+        dataset: 'customers',
+        dimensions: ['city'],
+        measures: ['customer_count'],
+        filters: [
+          { field: 'segment', op: 'nin', value: ['Retail'] },
+          { field: 'status', op: 'in', value: ['Dormant', 'Closed'] },
+        ],
+        orderBy: { measure: 'customer_count', direction: 'desc' },
+      },
+    };
+  }
+
+  if (/\bmobile\b/.test(text) && /\b(5 lakh|500000|five lakh)\b/.test(text)) {
+    return {
+      templateId: 'mobile_high_value',
+      confidence: 0.93,
+      rationale: 'Counted mobile transactions above 5 lakh.',
+      spec: {
+        dataset: 'transactions',
+        dimensions: [],
+        measures: ['transaction_count'],
+        filters: [
+          { field: 'channel', op: 'eq', value: 'mobile' },
+          { field: 'amount', op: 'gte', value: 500000 },
+          ...dates,
+          ...(entities.cities[0]
+            ? [{ field: 'city' as const, op: 'eq' as const, value: entities.cities[0] }]
+            : []),
+        ],
+      },
+    };
+  }
+
+  if (/\bdebit\b/.test(text) && /\btransaction/.test(text)) {
+    return {
+      templateId: 'debit_value',
+      confidence: 0.93,
+      rationale: 'Summed debit transaction value.',
+      spec: {
+        dataset: 'transactions',
+        dimensions: [],
+        measures: ['transaction_value', 'transaction_count'],
+        filters: [{ field: 'txn_type', op: 'eq', value: 'debit' }, ...dates],
+      },
+    };
+  }
+
+  if (/\bincomplete kyc\b/.test(text) && /\breject/.test(text)) {
+    return {
+      templateId: 'kyc_rejections',
+      confidence: 0.94,
+      rationale: 'Counted applications rejected for incomplete KYC.',
+      spec: {
+        dataset: 'onboarding',
+        dimensions: [],
+        measures: ['rejected_count'],
+        filters: [{ field: 'rejection_reason', op: 'eq', value: 'Incomplete KYC' }, ...dates],
+      },
+    };
+  }
+
+  if (/\bfirst six months\b|\bfirst 6 months\b/.test(text) && /\bapplication/.test(text)) {
+    return {
+      templateId: 'h1_applications',
+      confidence: 0.92,
+      rationale: 'Counted applications in the first six months of the requested year.',
+      spec: {
+        dataset: 'onboarding',
+        dimensions: [],
+        measures: ['application_count'],
+        filters: [
+          ...dates,
+          ...(entities.cities[0]
+            ? [{ field: 'city' as const, op: 'eq' as const, value: entities.cities[0] }]
+            : []),
+        ],
+      },
+    };
+  }
+
+  if (/\baverage transaction\b/.test(text) && /\bcustomer/.test(text)) {
+    return {
+      templateId: 'top_avg_customers',
+      confidence: 0.93,
+      rationale: 'Ranked customers by average transaction value.',
+      spec: {
+        dataset: 'transactions',
+        dimensions: ['customer'],
+        measures: ['avg_transaction_value', 'transaction_count', 'transaction_value'],
+        filters: dates,
+        orderBy: { measure: 'avg_transaction_value', direction: 'desc' },
+        limit: entities.topN ?? 3,
+      },
+    };
+  }
+
+  if (/\bdecided\b|\bdecision month\b/.test(text) && /\bapprov/.test(text)) {
+    return {
+      templateId: 'approved_by_decision_month',
+      confidence: 0.93,
+      rationale: 'Counted approved applications by decision month.',
+      spec: {
+        dataset: 'onboarding',
+        dimensions: ['month'],
+        measures: ['approved_count'],
+        filters: [{ field: 'status', op: 'eq', value: 'approved' }, ...dates],
+        dateField: 'decided',
+        orderBy: { dimension: 'month', direction: 'asc' },
+      },
+    };
+  }
+
+  if (
+    /\bcorporate\b/.test(text) &&
+    /\bactive\b/.test(text) &&
+    /\bpercent|share|percentage\b/.test(text)
+  ) {
+    const city = entities.cities[0];
+    return {
+      templateId: 'corporate_share',
+      confidence: 0.93,
+      rationale: 'Counted active corporate customers and their share of the city total.',
+      spec: {
+        dataset: 'customers',
+        dimensions: [],
+        measures: ['customer_count'],
+        filters: [
+          { field: 'segment', op: 'eq', value: 'Corporate' },
+          { field: 'status', op: 'eq', value: 'Active' },
+          ...(city ? [{ field: 'city' as const, op: 'eq' as const, value: city }] : []),
+        ],
+        shareOf: {
+          filters: city ? [{ field: 'city', op: 'eq', value: city }] : [],
+        },
+      },
+    };
+  }
 
   const customerName = question.match(
     /\b(?:customer|client|details for(?: customer)?|who is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/,

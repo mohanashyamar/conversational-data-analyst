@@ -259,45 +259,45 @@ export function isMostlySupportedVocabulary(text: string): boolean {
 }
 
 export function buildAssumptions(
-  question: string,
-  templateId: string,
+  _question: string,
+  _templateId: string,
   spec: QuerySpec,
   usedDefault: boolean,
 ): string[] {
-  const entities = extractEntities(question);
   const assumptions: string[] = [];
-  const template = QUERY_TEMPLATES[templateId];
-
-  if (usedDefault && spec.dimensions.includes('branch')) {
-    assumptions.push('Grouped by branch');
-  } else if (usedDefault && spec.dimensions.includes('segment')) {
-    assumptions.push('Grouped by customer segment');
-  } else if (usedDefault && spec.dimensions.includes('month')) {
-    assumptions.push('Grouped by month');
-  } else if (template && usedDefault) {
-    assumptions.push(`Used the default analysis: ${template.label}`);
+  if (spec.dimensions.length > 0) {
+    assumptions.push(`Grouped by ${spec.dimensions.join(', ')}`);
+  }
+  if (spec.dateField === 'decided') {
+    assumptions.push('Dates use the decision date');
+  } else if (spec.dataset === 'onboarding') {
+    assumptions.push('Dates use the submission date');
   }
 
-  if (entities.dateFrom || entities.dateTo) {
-    assumptions.push(`Dates ${entities.dateFrom ?? 'start'} to ${entities.dateTo ?? 'end'}`);
-  } else if (spec.dataset !== 'branches' && spec.dataset !== 'customers') {
-    assumptions.push('All available dates (2025-2026)');
+  const dateFrom = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
+  const dateTo = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
+  if (dateFrom || dateTo) {
+    assumptions.push(`Dates ${dateFrom?.value ?? 'start'} to ${dateTo?.value ?? 'end'}`);
+  } else if (spec.dataset !== 'branches') {
+    assumptions.push('All available dates in the seeded dataset');
   }
 
-  if (
-    templateId === 'top_customers_by_transaction_value' ||
-    templateId === 'top_branches_by_transaction_value'
-  ) {
-    assumptions.push(`Top ${spec.limit ?? 5}`);
+  for (const filter of spec.filters) {
+    if (filter.field === 'date') continue;
+    const value = Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value);
+    const verb = filter.op === 'nin' ? 'Excluded' : 'Filtered';
+    assumptions.push(`${verb} ${filter.field} ${filter.op} ${value}`);
   }
 
-  if (entities.segments.length === 1 && entities.segments[0]) {
-    assumptions.push(`Filtered to ${entities.segments[0]}`);
+  if (spec.limit !== undefined) {
+    assumptions.push(`Limit ${spec.limit}`);
   }
-  if (entities.branches.length === 1 && entities.branches[0]) {
-    assumptions.push(`Filtered to ${entities.branches[0]}`);
+  if (spec.shareOf) {
+    assumptions.push('Also computed a share against the broader filter set');
   }
-
+  if (usedDefault) {
+    assumptions.push('Used a default grouping because the question did not name one');
+  }
   return assumptions;
 }
 

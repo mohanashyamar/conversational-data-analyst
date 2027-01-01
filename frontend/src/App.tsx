@@ -102,6 +102,7 @@ export default function App() {
           question: turn.question,
           ...(turn.answer?.answerText ? { answerText: turn.answer.answerText } : {}),
           ...(turn.answer?.spec ? { spec: turn.answer.spec } : {}),
+          ...(turn.answer?.resultRows ? { resultRows: turn.answer.resultRows } : {}),
         }));
       const answer = await askQuestion(trimmed, historyTurns);
       setTurns((current) =>

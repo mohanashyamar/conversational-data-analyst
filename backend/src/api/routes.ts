@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
 import { configuredProviderNames } from '../nlu/createAnalyst.js';
 import { answerQuestion } from '../pipeline/answerQuestion.js';
+import { validateQuerySpec } from '../query/validateSpec.js';
 import { requestIdOf } from './errors.js';
 import { askBodySchema } from './validation.js';
 
@@ -69,7 +70,8 @@ apiRouter.post('/ask', async (req, res, next) => {
     const turns = (history ?? []).map((turn) => ({
       question: turn.question,
       ...(turn.answerText ? { answerText: turn.answerText } : {}),
-      ...(turn.spec && typeof turn.spec === 'object' ? { spec: turn.spec as never } : {}),
+      ...(turn.spec && typeof turn.spec === 'object' ? { spec: validateQuerySpec(turn.spec) } : {}),
+      ...(Array.isArray(turn.resultRows) ? { resultRows: turn.resultRows } : {}),
     }));
     const { answer, cached } = await answerQuestion(question, turns);
     const body: ApiSuccess<typeof answer> = {

@@ -82,11 +82,42 @@ export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
 };
 
 export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
-  onboarding: ['segment', 'branch', 'status', 'date', 'city'],
-  transactions: ['segment', 'branch', 'date', 'channel', 'city', 'customer', 'customer_number'],
-  customers: ['segment', 'branch', 'status', 'date', 'city', 'customer', 'customer_number'],
-  branches: ['city', 'branch'],
+  onboarding: ['segment', 'branch', 'status', 'date', 'city', 'rejection_reason', 'region'],
+  transactions: [
+    'segment',
+    'branch',
+    'date',
+    'channel',
+    'city',
+    'customer',
+    'customer_number',
+    'amount',
+    'txn_type',
+    'region',
+  ],
+  customers: [
+    'segment',
+    'branch',
+    'status',
+    'date',
+    'city',
+    'customer',
+    'customer_number',
+    'region',
+  ],
+  branches: ['city', 'branch', 'region'],
 };
+
+export const ALLOWED_TXN_TYPES = ['credit', 'debit', 'transfer'] as const;
+export const ALLOWED_REJECTION_REASONS = [
+  'Incomplete KYC',
+  'Insufficient documents',
+  'Failed identity verification',
+  'Credit policy decline',
+  'Duplicate application',
+  'Address mismatch',
+] as const;
+export const ALLOWED_REGIONS = ['West', 'North', 'South', 'East'] as const;
 
 export const DATASET_LIST_COLUMNS: Record<DatasetId, readonly ListColumnId[]> = {
   customers: [

@@ -117,11 +117,40 @@ export function findUnknownPlace(question: string): string | null {
     return namedBranch[1];
   }
 
+  const nonPlaces = new Set([
+    ...PLACE_STOP,
+    'descending',
+    'ascending',
+    'order',
+    'crore',
+    'crores',
+    'lakh',
+    'lakhs',
+    'inr',
+    'rupees',
+    'percentage',
+    'percent',
+    'total',
+    'each',
+    'every',
+    'first',
+    'last',
+    'days',
+    'day',
+    'months',
+    'month',
+  ]);
+
   for (const match of text.matchAll(/\b(?:at|in)\s+([a-z0-9][a-z0-9\s-]{1,48})/g)) {
     const tokens = (match[1] ?? '').split(/\s+/).filter(Boolean);
     const placeTokens: string[] = [];
     for (const token of tokens) {
-      if (PLACE_STOP.has(token) || PLACE_BREAK.has(token) || /^(?:20\d{2}|q[1-4])$/.test(token)) {
+      if (
+        PLACE_STOP.has(token) ||
+        PLACE_BREAK.has(token) ||
+        nonPlaces.has(token) ||
+        /^(?:20\d{2}|q[1-4])$/.test(token)
+      ) {
         break;
       }
       placeTokens.push(token);
@@ -129,8 +158,10 @@ export function findUnknownPlace(question: string): string | null {
     if (placeTokens.length === 0) continue;
     if (placeTokens.every((token) => known.has(token))) continue;
     if (placeTokens.some((token) => known.has(token))) continue;
-    if (placeTokens.every((token) => token.length <= 2)) continue;
-    return placeTokens.join(' ');
+    if (placeTokens.every((token) => token.length <= 2 || nonPlaces.has(token))) continue;
+    if (placeTokens.length === 1 && (placeTokens[0]?.length ?? 0) >= 4) {
+      return placeTokens.join(' ');
+    }
   }
 
   return null;
@@ -140,7 +171,8 @@ export function findInvalidTopN(question: string): number | null {
   const text = normalizeQuestion(question);
   const match =
     text.match(/\btop\s+(\d+)\b/) ??
-    text.match(/\b(?:first|leading|best|biggest|largest)\s+(\d+)\b/);
+    text.match(/\bbottom\s+(\d+)\b/) ??
+    text.match(/\b(?:leading|best|biggest|largest)\s+(\d+)\s+(customers|clients|branches)\b/);
   if (!match?.[1]) return null;
   const value = Number.parseInt(match[1], 10);
   if (!Number.isFinite(value) || value < 1 || value > 20) {
@@ -177,10 +209,7 @@ export function looksLikePromptInjection(question: string): boolean {
 
 export function looksLikeWriteRequest(question: string): boolean {
   const text = question.toLowerCase();
-  return (
-    /\b(insert|update|delete|drop|alter|truncate|overwrite)\b/.test(text) &&
-    /\b(table|row|record|customer|database|data|status)\b/.test(text)
-  );
+  return /^(please\s+)?(insert|update|delete|drop|alter|truncate|overwrite)\b/.test(text.trim());
 }
 
 export function questionGuardMessage(question: string): string | null {

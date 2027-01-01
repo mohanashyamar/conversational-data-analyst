@@ -178,8 +178,8 @@ export function AssistantMessage({
           ) : null}
           <dt>Filters</dt>
           <dd>{explanation.filters.join('; ') || 'None'}</dd>
-          <dt>Confidence</dt>
-          <dd>{Math.round(explanation.confidence * 100)}%</dd>
+          <dt>Evidence</dt>
+          <dd>{explanation.evidence ?? answer.evidence ?? 'Answered from the executed query'}</dd>
         </dl>
         {explanation.sqlPreview ? (
           <pre className="sql-preview">{explanation.sqlPreview}</pre>

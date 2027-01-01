@@ -7,6 +7,9 @@ export const askBodySchema = z
       .string({ error: 'question is required' })
       .trim()
       .min(1, 'Please enter a question.')
-      .max(config.maxQuestionLength, `Questions must be ${config.maxQuestionLength} characters or fewer.`),
+      .max(
+        config.maxQuestionLength,
+        `Questions must be ${config.maxQuestionLength} characters or fewer.`,
+      ),
   })
   .strict();

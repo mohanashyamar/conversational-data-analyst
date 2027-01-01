@@ -42,7 +42,10 @@ const filterOpSchema = z.enum(['eq', 'in', 'gte', 'lte']);
 const filterValueSchema = z.union([
   z.string().min(1).max(80),
   z.number().finite(),
-  z.array(z.union([z.string().min(1).max(80), z.number().finite()])).min(1).max(MAX_FILTER_VALUES),
+  z
+    .array(z.union([z.string().min(1).max(80), z.number().finite()]))
+    .min(1)
+    .max(MAX_FILTER_VALUES),
 ]);
 
 export const querySpecSchema = z

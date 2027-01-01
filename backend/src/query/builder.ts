@@ -93,7 +93,11 @@ function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
   };
 }
 
-function dimensionSql(dataset: DatasetId, dimension: DimensionId, dateColumn: string | null): string {
+function dimensionSql(
+  dataset: DatasetId,
+  dimension: DimensionId,
+  dateColumn: string | null,
+): string {
   switch (dimension) {
     case 'month':
       if (!dateColumn) {
@@ -101,7 +105,11 @@ function dimensionSql(dataset: DatasetId, dimension: DimensionId, dateColumn: st
       }
       return `strftime('%Y-%m', ${dateColumn})`;
     case 'segment':
-      return dataset === 'transactions' ? 'c.segment' : dataset === 'customers' ? 'c.segment' : 'a.segment';
+      return dataset === 'transactions'
+        ? 'c.segment'
+        : dataset === 'customers'
+          ? 'c.segment'
+          : 'a.segment';
     case 'branch':
       return 'b.name';
     case 'city':
@@ -121,10 +129,18 @@ function dimensionSql(dataset: DatasetId, dimension: DimensionId, dateColumn: st
   }
 }
 
-function filterColumn(dataset: DatasetId, field: QueryFilter['field'], dateColumn: string | null): string {
+function filterColumn(
+  dataset: DatasetId,
+  field: QueryFilter['field'],
+  dateColumn: string | null,
+): string {
   switch (field) {
     case 'segment':
-      return dataset === 'transactions' ? 'c.segment' : dataset === 'customers' ? 'c.segment' : 'a.segment';
+      return dataset === 'transactions'
+        ? 'c.segment'
+        : dataset === 'customers'
+          ? 'c.segment'
+          : 'a.segment';
     case 'branch':
       return 'b.name';
     case 'city':

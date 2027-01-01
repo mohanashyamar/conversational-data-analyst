@@ -1,9 +1,4 @@
-import type {
-  DatasetId,
-  DimensionId,
-  FilterField,
-  MeasureId,
-} from '@cda/shared';
+import type { DatasetId, DimensionId, FilterField, MeasureId } from '@cda/shared';
 
 export const ALLOWED_TABLES = [
   'branches',
@@ -16,7 +11,15 @@ export type AllowedTable = (typeof ALLOWED_TABLES)[number];
 
 export const ALLOWED_COLUMNS: Record<AllowedTable, readonly string[]> = {
   branches: ['id', 'code', 'name', 'city', 'region'],
-  customers: ['id', 'customer_number', 'full_name', 'segment', 'branch_id', 'onboarded_at', 'status'],
+  customers: [
+    'id',
+    'customer_number',
+    'full_name',
+    'segment',
+    'branch_id',
+    'onboarded_at',
+    'status',
+  ],
   onboarding_applications: [
     'id',
     'application_number',

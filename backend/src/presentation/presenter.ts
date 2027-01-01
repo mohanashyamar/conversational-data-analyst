@@ -199,7 +199,8 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
   if (spec.dimensions.length === 0) {
     const row = rows[0];
     const parts = spec.measures.map(
-      (item) => `${MEASURE_LABEL[item]} is ${formatValue(row?.[item] ?? null, MEASURE_FORMAT[item])}`,
+      (item) =>
+        `${MEASURE_LABEL[item]} is ${formatValue(row?.[item] ?? null, MEASURE_FORMAT[item])}`,
     );
     return `${parts.join('. ')}.`;
   }
@@ -217,7 +218,10 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
     )}. Rates are calculated on decided applications (approved + rejected).`;
   }
 
-  if (spec.filters.some((filter) => filter.field === 'segment') && spec.dimensions.includes('segment')) {
+  if (
+    spec.filters.some((filter) => filter.field === 'segment') &&
+    spec.dimensions.includes('segment')
+  ) {
     const parts = rows.map(
       (row) =>
         `${String(row.segment)}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`,
@@ -254,7 +258,11 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
   return `Returned ${rows.length} rows for “${question}”.`;
 }
 
-function choosePresentations(spec: QuerySpec, kpis: KpiItem[], chart: ChartSpec | undefined): {
+function choosePresentations(
+  spec: QuerySpec,
+  kpis: KpiItem[],
+  chart: ChartSpec | undefined,
+): {
   presentations: PresentationKind[];
   defaultPresentation: PresentationKind;
 } {

@@ -14,7 +14,9 @@ function cacheKey(question: string): string {
   return question.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export async function answerQuestion(question: string): Promise<{ answer: AnalystAnswer; cached: boolean }> {
+export async function answerQuestion(
+  question: string,
+): Promise<{ answer: AnalystAnswer; cached: boolean }> {
   const key = cacheKey(question);
   const hit = cache.get(key);
   if (hit) {

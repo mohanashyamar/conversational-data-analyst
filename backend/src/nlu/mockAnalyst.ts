@@ -151,7 +151,8 @@ const RULES: IntentRule[] = [
     templateId: 'overall_onboarding_kpis',
     score: (text) => {
       let score = 0;
-      if (hasAny(text, ['overall', 'summary', 'kpi', 'snapshot', 'how are we doing'])) score += 0.45;
+      if (hasAny(text, ['overall', 'summary', 'kpi', 'snapshot', 'how are we doing']))
+        score += 0.45;
       if (hasAny(text, ['onboard', 'application', 'approval'])) score += 0.25;
       return score;
     },
@@ -177,9 +178,13 @@ function mergeFilters(base: QueryFilter[], extra: QueryFilter[]): QueryFilter[] 
 function applyEntities(templateId: string, spec: QuerySpec, question: string): QuerySpec {
   const entities = extractEntities(question);
   const dataset =
-    spec.dataset === 'branches' ? 'customers' : spec.dataset === 'onboarding' || spec.dataset === 'transactions' || spec.dataset === 'customers'
-      ? spec.dataset
-      : 'onboarding';
+    spec.dataset === 'branches'
+      ? 'customers'
+      : spec.dataset === 'onboarding' ||
+          spec.dataset === 'transactions' ||
+          spec.dataset === 'customers'
+        ? spec.dataset
+        : 'onboarding';
   const extra = entityFilters(entities, dataset);
   const next: QuerySpec = {
     ...spec,

@@ -59,7 +59,8 @@ export function looksLikeSql(question: string): boolean {
 }
 
 function extractTopN(text: string): number | null {
-  const digit = text.match(/\btop\s+(\d{1,2})\b/) ?? text.match(/\b(\d{1,2})\s+(customers|branches)\b/);
+  const digit =
+    text.match(/\btop\s+(\d{1,2})\b/) ?? text.match(/\b(\d{1,2})\s+(customers|branches)\b/);
   if (digit?.[1]) {
     const value = Number.parseInt(digit[1], 10);
     return value >= 1 && value <= 20 ? value : null;
@@ -140,9 +141,10 @@ export function extractEntities(question: string): ExtractedEntities {
     topN: extractTopN(text),
     dateFrom: dates.dateFrom,
     dateTo: dates.dateTo,
-    wantsMonthly: /\bmonthly\b|\bby month\b|\bover time\b|\btrend\b|\bper month\b|\bmonth by month\b/.test(
-      text,
-    ),
+    wantsMonthly:
+      /\bmonthly\b|\bby month\b|\bover time\b|\btrend\b|\bper month\b|\bmonth by month\b/.test(
+        text,
+      ),
     wantsRate: /\brate\b|\bratio\b|\bpercent/.test(text),
     wantsCompare: /\bcompare\b|\bversus\b|\bvs\b|\bdifference\b/.test(text),
   };

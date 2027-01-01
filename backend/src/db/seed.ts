@@ -18,39 +18,181 @@ interface BranchSeed {
 }
 
 const BRANCHES: BranchSeed[] = [
-  { code: 'MUM-FOR', name: 'Mumbai Fort', city: 'Mumbai', region: 'West', rejectionBias: 0.08, volumeWeight: 1.35 },
-  { code: 'MUM-AND', name: 'Mumbai Andheri', city: 'Mumbai', region: 'West', rejectionBias: 0.12, volumeWeight: 1.2 },
-  { code: 'DEL-CP', name: 'Delhi Connaught Place', city: 'Delhi', region: 'North', rejectionBias: 0.11, volumeWeight: 1.25 },
-  { code: 'BLR-MGR', name: 'Bengaluru MG Road', city: 'Bengaluru', region: 'South', rejectionBias: 0.09, volumeWeight: 1.3 },
-  { code: 'HYD-BAN', name: 'Hyderabad Banjara Hills', city: 'Hyderabad', region: 'South', rejectionBias: 0.14, volumeWeight: 1.05 },
-  { code: 'CHE-TNG', name: 'Chennai T Nagar', city: 'Chennai', region: 'South', rejectionBias: 0.13, volumeWeight: 1.0 },
-  { code: 'PUN-FCR', name: 'Pune FC Road', city: 'Pune', region: 'West', rejectionBias: 0.16, volumeWeight: 0.95 },
-  { code: 'KOL-PAR', name: 'Kolkata Park Street', city: 'Kolkata', region: 'East', rejectionBias: 0.18, volumeWeight: 0.85 },
-  { code: 'AMD-CGR', name: 'Ahmedabad CG Road', city: 'Ahmedabad', region: 'West', rejectionBias: 0.21, volumeWeight: 0.8 },
-  { code: 'JAI-MIR', name: 'Jaipur MI Road', city: 'Jaipur', region: 'North', rejectionBias: 0.27, volumeWeight: 0.7 },
+  {
+    code: 'MUM-FOR',
+    name: 'Mumbai Fort',
+    city: 'Mumbai',
+    region: 'West',
+    rejectionBias: 0.08,
+    volumeWeight: 1.35,
+  },
+  {
+    code: 'MUM-AND',
+    name: 'Mumbai Andheri',
+    city: 'Mumbai',
+    region: 'West',
+    rejectionBias: 0.12,
+    volumeWeight: 1.2,
+  },
+  {
+    code: 'DEL-CP',
+    name: 'Delhi Connaught Place',
+    city: 'Delhi',
+    region: 'North',
+    rejectionBias: 0.11,
+    volumeWeight: 1.25,
+  },
+  {
+    code: 'BLR-MGR',
+    name: 'Bengaluru MG Road',
+    city: 'Bengaluru',
+    region: 'South',
+    rejectionBias: 0.09,
+    volumeWeight: 1.3,
+  },
+  {
+    code: 'HYD-BAN',
+    name: 'Hyderabad Banjara Hills',
+    city: 'Hyderabad',
+    region: 'South',
+    rejectionBias: 0.14,
+    volumeWeight: 1.05,
+  },
+  {
+    code: 'CHE-TNG',
+    name: 'Chennai T Nagar',
+    city: 'Chennai',
+    region: 'South',
+    rejectionBias: 0.13,
+    volumeWeight: 1.0,
+  },
+  {
+    code: 'PUN-FCR',
+    name: 'Pune FC Road',
+    city: 'Pune',
+    region: 'West',
+    rejectionBias: 0.16,
+    volumeWeight: 0.95,
+  },
+  {
+    code: 'KOL-PAR',
+    name: 'Kolkata Park Street',
+    city: 'Kolkata',
+    region: 'East',
+    rejectionBias: 0.18,
+    volumeWeight: 0.85,
+  },
+  {
+    code: 'AMD-CGR',
+    name: 'Ahmedabad CG Road',
+    city: 'Ahmedabad',
+    region: 'West',
+    rejectionBias: 0.21,
+    volumeWeight: 0.8,
+  },
+  {
+    code: 'JAI-MIR',
+    name: 'Jaipur MI Road',
+    city: 'Jaipur',
+    region: 'North',
+    rejectionBias: 0.27,
+    volumeWeight: 0.7,
+  },
 ];
 
 const FIRST_NAMES = [
-  'Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Sai', 'Reyansh', 'Ayaan', 'Krishna', 'Ishaan',
-  'Ananya', 'Aadhya', 'Diya', 'Myra', 'Sara', 'Ira', 'Anika', 'Navya', 'Kiara', 'Pari',
-  'Rohan', 'Kabir', 'Dev', 'Neil', 'Rahul', 'Priya', 'Neha', 'Meera', 'Kavya', 'Sneha',
-  'Farhan', 'Zara', 'Imran', 'Aisha', 'Nikhil', 'Pooja', 'Suresh', 'Lakshmi', 'Vikram', 'Deepa',
+  'Aarav',
+  'Vivaan',
+  'Aditya',
+  'Vihaan',
+  'Arjun',
+  'Sai',
+  'Reyansh',
+  'Ayaan',
+  'Krishna',
+  'Ishaan',
+  'Ananya',
+  'Aadhya',
+  'Diya',
+  'Myra',
+  'Sara',
+  'Ira',
+  'Anika',
+  'Navya',
+  'Kiara',
+  'Pari',
+  'Rohan',
+  'Kabir',
+  'Dev',
+  'Neil',
+  'Rahul',
+  'Priya',
+  'Neha',
+  'Meera',
+  'Kavya',
+  'Sneha',
+  'Farhan',
+  'Zara',
+  'Imran',
+  'Aisha',
+  'Nikhil',
+  'Pooja',
+  'Suresh',
+  'Lakshmi',
+  'Vikram',
+  'Deepa',
 ];
 
 const LAST_NAMES = [
-  'Sharma', 'Patel', 'Reddy', 'Iyer', 'Nair', 'Khan', 'Singh', 'Gupta', 'Mehta', 'Joshi',
-  'Das', 'Banerjee', 'Kulkarni', 'Pillai', 'Chopra', 'Malhotra', 'Verma', 'Rao', 'Desai', 'Kapoor',
+  'Sharma',
+  'Patel',
+  'Reddy',
+  'Iyer',
+  'Nair',
+  'Khan',
+  'Singh',
+  'Gupta',
+  'Mehta',
+  'Joshi',
+  'Das',
+  'Banerjee',
+  'Kulkarni',
+  'Pillai',
+  'Chopra',
+  'Malhotra',
+  'Verma',
+  'Rao',
+  'Desai',
+  'Kapoor',
 ];
 
 const SME_NAMES = [
-  'Lotus Textiles', 'Nimbus Logistics', 'Saffron Foods', 'Peak Analytics', 'Orbit Packaging',
-  'Cedar Clinics', 'Harbor Marine', 'Indigo Studios', 'Maple Interiors', 'Zenith Tools',
-  'Coral Exports', 'Apex Auto Parts', 'Riverstone Hotels', 'BrightPath Tutors', 'Kite Renewables',
+  'Lotus Textiles',
+  'Nimbus Logistics',
+  'Saffron Foods',
+  'Peak Analytics',
+  'Orbit Packaging',
+  'Cedar Clinics',
+  'Harbor Marine',
+  'Indigo Studios',
+  'Maple Interiors',
+  'Zenith Tools',
+  'Coral Exports',
+  'Apex Auto Parts',
+  'Riverstone Hotels',
+  'BrightPath Tutors',
+  'Kite Renewables',
 ];
 
 const CORP_NAMES = [
-  'Northstar Steel Ltd', 'Helios Power Corp', 'Vanguard Ports Ltd', 'Summit Pharma Ltd',
-  'Trident Shipping Ltd', 'Aether Telecom Ltd', 'Pinnacle Infra Ltd', 'Cascade Chemicals Ltd',
+  'Northstar Steel Ltd',
+  'Helios Power Corp',
+  'Vanguard Ports Ltd',
+  'Summit Pharma Ltd',
+  'Trident Shipping Ltd',
+  'Aether Telecom Ltd',
+  'Pinnacle Infra Ltd',
+  'Cascade Chemicals Ltd',
 ];
 
 const REJECTION_REASONS = [
@@ -189,7 +331,12 @@ function main(): void {
 
     let applicationId = 1;
     let customerId = 1;
-    const customers: Array<{ id: number; segment: Segment; branchId: number; onboardedAt: string }> = [];
+    const customers: Array<{
+      id: number;
+      segment: Segment;
+      branchId: number;
+      onboardedAt: string;
+    }> = [];
 
     for (const { year, month } of months) {
       const monthlyBase = Math.round(78 * monthSeasonality(month));
@@ -205,13 +352,19 @@ function main(): void {
         let status: AppStatus;
         if (roll < pendingChance) {
           status = 'pending';
-        } else if (rng() < branch.rejectionBias + (segment === 'SME' ? 0.03 : 0) + (segment === 'Corporate' ? 0.05 : 0)) {
+        } else if (
+          rng() <
+          branch.rejectionBias +
+            (segment === 'SME' ? 0.03 : 0) +
+            (segment === 'Corporate' ? 0.05 : 0)
+        ) {
           status = 'rejected';
         } else {
           status = 'approved';
         }
 
-        const decidedAt = status === 'pending' ? null : addDays(submittedAt, 1 + Math.floor(rng() * 12));
+        const decidedAt =
+          status === 'pending' ? null : addDays(submittedAt, 1 + Math.floor(rng() * 12));
         const rejectionReason = status === 'rejected' ? pick(rng, REJECTION_REASONS) : null;
         const name = applicantName(rng, segment);
 
@@ -229,7 +382,8 @@ function main(): void {
 
         if (status === 'approved') {
           const statusRoll = rng();
-          const customerStatus = statusRoll < 0.86 ? 'Active' : statusRoll < 0.96 ? 'Dormant' : 'Closed';
+          const customerStatus =
+            statusRoll < 0.86 ? 'Active' : statusRoll < 0.96 ? 'Dormant' : 'Closed';
           insertCustomer.run({
             id: customerId,
             customer_number: `CUST-${pad(customerId, 6)}`,
@@ -255,7 +409,11 @@ function main(): void {
     let txnId = 1;
     for (const customer of customers) {
       const activity =
-        customer.segment === 'Corporate' ? 28 + Math.floor(rng() * 22) : customer.segment === 'SME' ? 16 + Math.floor(rng() * 14) : 8 + Math.floor(rng() * 10);
+        customer.segment === 'Corporate'
+          ? 28 + Math.floor(rng() * 22)
+          : customer.segment === 'SME'
+            ? 16 + Math.floor(rng() * 14)
+            : 8 + Math.floor(rng() * 10);
       // A handful of high-value relationships so "top five customers" is meaningful.
       const whale = customer.id <= 8 || (customer.segment === 'Corporate' && rng() < 0.18);
       for (let i = 0; i < activity; i += 1) {
@@ -287,7 +445,9 @@ function main(): void {
   const counts = {
     branches: db.prepare('SELECT COUNT(*) AS n FROM branches').get() as { n: number },
     customers: db.prepare('SELECT COUNT(*) AS n FROM customers').get() as { n: number },
-    applications: db.prepare('SELECT COUNT(*) AS n FROM onboarding_applications').get() as { n: number },
+    applications: db.prepare('SELECT COUNT(*) AS n FROM onboarding_applications').get() as {
+      n: number;
+    },
     transactions: db.prepare('SELECT COUNT(*) AS n FROM transactions').get() as { n: number },
   };
 

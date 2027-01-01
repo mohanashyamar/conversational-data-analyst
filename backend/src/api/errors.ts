@@ -37,7 +37,12 @@ export function sendFailure(
   res.status(status).json(body);
 }
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+export function errorHandler(
+  err: unknown,
+  _req: Request,
+  res: Response,
+  _next: NextFunction,
+): void {
   if (err instanceof ZodError) {
     sendFailure(res, 400, 'VALIDATION_ERROR', 'The request payload is invalid.', err.flatten());
     return;

@@ -281,7 +281,7 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 
 Asha can greet you, say thanks, and explain what this app can answer. Pure conversation stays inside the banking dataset and never invents figures. A greeting mixed with a data question, such as “hi, how many customers?”, still runs the query.
 
-The composer has a microphone button when the browser supports the Web Speech API. Choose English (India), Tamil, or Hindi, edit the transcript, or turn on auto-send. Read aloud speaks only the answer summary. If speech is unavailable, the mic stays disabled and typing still works.
+The app answers in English only. The composer has a microphone button when the browser supports the Web Speech API. Speech recognition and read-aloud use English (India). You can edit the transcript or turn on auto-send. Read aloud speaks only the answer summary. If speech is unavailable, the mic stays disabled and typing still works. A question that is clearly in another language or script is not answered; the app asks for the question in English and gives two examples.
 
 ## Free AI services
 

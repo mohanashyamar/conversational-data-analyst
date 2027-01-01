@@ -35,8 +35,8 @@ describe('filter coverage', () => {
     );
   });
 
-  it('counts corporate customers onboarded in 2025 from the Hindi question', async () => {
-    const data = await ask('2025 mein kitne corporate customers the?');
+  it('counts corporate customers onboarded in 2025', async () => {
+    const data = await ask('How many corporate customers joined in 2025?');
     expect(data.table.rows[0].customer_count).toBe(78);
   });
 
@@ -89,7 +89,7 @@ describe('filter coverage', () => {
   it('never lets the pre-planner answer when a detected entity is unmapped', () => {
     const questions = [
       'What was the mobile channel transaction value during 2025?',
-      '2025 mein kitne corporate customers the?',
+      'How many corporate customers joined in 2025?',
       'What was the debit transaction value at Chennai branches?',
       'How many onboarding applications came from North region branches?',
       'How many 2025 applications were rejected for address mismatch?',

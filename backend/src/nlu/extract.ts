@@ -182,9 +182,7 @@ function extractDateRange(text: string): { dateFrom: string | null; dateTo: stri
     return { dateFrom: isoRange[1], dateTo: isoRange[2] };
   }
 
-  const loose = text.match(
-    /\b(?:from|between)\s+(.+?)\s+(?:to|and|until|through|till|tak|varai)\s+(.+)$/,
-  );
+  const loose = text.match(/\b(?:from|between)\s+(.+?)\s+(?:to|and|until|through|till)\s+(.+)$/);
   const sentenceYear = text.match(/(?<!-)(?<!\d)(2025|2026)\b/)?.[1] ?? null;
   if (loose?.[1] && loose[2]) {
     const dateFrom = parseLooseDate(loose[1], false, sentenceYear);
@@ -213,7 +211,7 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   if (ranged) return ranged;
 
   const monthRange = text.match(
-    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b\s+(?:to|and|se|through|until|till|-)\s+\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
+    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b\s+(?:to|and|through|until|till|-)\s+\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
   );
   const rangeYear = text.match(/(?<!-)(?<!\d)(2025|2026)\b/)?.[1];
   if (monthRange?.[1] && monthRange[2] && rangeYear) {

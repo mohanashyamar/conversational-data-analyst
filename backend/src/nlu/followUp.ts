@@ -34,9 +34,7 @@ function tokensOf(question: string): string[] {
 
 function removedSpan(question: string): string {
   const text = normalizeQuestion(question);
-  const match = text.match(
-    /\b(?:remove|drop|ignore|without|across all)\b[\s\S]{0,40}|\b(?:நீக்கு|அகற்று|हटा|सभी)\b[\s\S]{0,40}/,
-  );
+  const match = text.match(/\b(?:remove|drop|ignore|without|across all)\b[\s\S]{0,40}/);
   return match?.[0] ?? '';
 }
 

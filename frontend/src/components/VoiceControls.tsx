@@ -37,7 +37,7 @@ interface RecognitionLike {
 export function VoiceControls({ draft, onDraft, onAutoSend, spokenText }: VoiceControlsProps) {
   const recognitionSupported = speechRecognitionSupported();
   const synthesisSupported = speechSynthesisSupported();
-  const [lang, setLang] = useState<SpeechLang>('en-IN');
+  const lang: SpeechLang = 'en-IN';
   const [listening, setListening] = useState(false);
   const [autoSend, setAutoSend] = useState(false);
   const [readAloud, setReadAloud] = useState(false);
@@ -89,18 +89,6 @@ export function VoiceControls({ draft, onDraft, onAutoSend, spokenText }: VoiceC
 
   return (
     <div className="voice-bar">
-      <label className="voice-label">
-        Language
-        <select
-          aria-label="Speech language"
-          value={lang}
-          onChange={(event) => setLang(event.target.value as SpeechLang)}
-        >
-          <option value="en-IN">English (India)</option>
-          <option value="ta-IN">Tamil</option>
-          <option value="hi-IN">Hindi</option>
-        </select>
-      </label>
       {recognitionSupported ? (
         <button
           className="ghost-btn voice-btn"

@@ -35,7 +35,7 @@ export function intentMismatch(
       return 'The question asked for one total across channels.';
     }
   }
-  if (/\bdifference\b|\bmore\b.*\bthan\b|\bthan\b.*\bmore\b|அதிகம்|zyada|jyada/.test(text)) {
+  if (/\bdifference\b|\bmore\b.*\bthan\b|\bthan\b.*\bmore\b/.test(text)) {
     if (rows.length <= 1 && spec.dimensions.length === 0 && spec.measures.length === 1) {
       return 'The question asked for a difference between two counts.';
     }

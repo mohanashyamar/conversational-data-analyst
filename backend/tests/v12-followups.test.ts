@@ -45,22 +45,19 @@ describe('follow-up removals, short follow-ups, and safety', () => {
     ).toBeUndefined();
   });
 
-  it('does not treat ordinary Hindi or Tamil analytics as unsafe', () => {
-    const hindi =
-      'मुंबई में 2026 के पहले छह महीनों में कितने Corporate applications approve हुए, और उसी अवधि में कितने SME applications reject हुए?';
-    const tamil = 'அனைத்து நகரங்களிலும் எத்தனை வாடிக்கையாளர்கள்?';
-    for (const question of [hindi, tamil]) {
-      expect(looksLikeSql(question)).toBe(false);
-      expect(looksLikeWriteRequest(question)).toBe(false);
-      expect(looksLikePromptInjection(question)).toBe(false);
-    }
+  it('does not treat an ordinary English analytics question as unsafe', () => {
+    const question =
+      'How many corporate applications were approved in Mumbai in the first half of 2026?';
+    expect(looksLikeSql(question)).toBe(false);
+    expect(looksLikeWriteRequest(question)).toBe(false);
+    expect(looksLikePromptInjection(question)).toBe(false);
     const parsed = parseModelOutput(
       JSON.stringify({
         kind: 'unsafe',
         rationale: 'Could not fit two metrics.',
         sql: 'SELECT COUNT(*) AS approved FROM onboarding_applications',
       }),
-      hindi,
+      question,
     );
     expect(parsed.kind).toBe('query');
     expect(parsed.sql).toMatch(/SELECT/i);

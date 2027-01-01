@@ -141,7 +141,7 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2025-12-31' },
     ],
   },
-  '2025 mein kitne corporate customers the?': {
+  'How many corporate customers joined in 2025?': {
     dataset: 'customers',
     dimensions: [],
     measures: ['customer_count'],
@@ -151,7 +151,7 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2025-12-31' },
     ],
   },
-  'Hyderabad-ல் எத்தனை pending applications?': {
+  'How many pending applications are there in Hyderabad?': {
     dataset: 'onboarding',
     dimensions: [],
     measures: ['pending_count'],
@@ -466,7 +466,21 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2026-12-31' },
     ],
   },
-  'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?': {
+  'How many West region corporate applications in Q1 2026 were rejected for failed identity verification?':
+    {
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['application_count'],
+      filters: [
+        { field: 'region', op: 'eq', value: 'West' },
+        { field: 'segment', op: 'eq', value: 'Corporate' },
+        { field: 'status', op: 'eq', value: 'rejected' },
+        { field: 'rejection_reason', op: 'eq', value: 'Failed identity verification' },
+        { field: 'date', op: 'gte', value: '2026-01-01' },
+        { field: 'date', op: 'lte', value: '2026-03-31' },
+      ],
+    },
+  'How many new SME customers joined Jaipur branches from October to December 2025?': {
     dataset: 'customers',
     dimensions: [],
     measures: ['customer_count'],
@@ -582,7 +596,7 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2025-05-31' },
     ],
   },
-  'Kolkata mein kitne customers aise hain jo abhi dormant hain aur 2026 mein join kiye the?': {
+  'How many dormant customers in Kolkata joined in 2026?': {
     dataset: 'customers',
     dimensions: [],
     measures: ['customer_count'],
@@ -593,7 +607,7 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2026-12-31' },
     ],
   },
-  'Chennai T Nagar-ல 2025-ம் வருஷம் எத்தனை Retail customers சேர்ந்தாங்க?': {
+  'How many Retail customers joined Chennai T Nagar in 2025?': {
     dataset: 'customers',
     dimensions: [],
     measures: ['customer_count'],
@@ -681,10 +695,13 @@ const SPECS: Record<string, QuerySpec> = {
 
 export function stubInterpretation(question: string): Interpretation {
   if (/approved and rejected/i.test(question)) {
-    return clarify('An application cannot be both approved and rejected. Which count do you want?', [
-      'How many applications were approved in 2026?',
-      'How many applications were rejected in 2026?',
-    ]);
+    return clarify(
+      'An application cannot be both approved and rejected. Which count do you want?',
+      [
+        'How many applications were approved in 2026?',
+        'How many applications were rejected in 2026?',
+      ],
+    );
   }
   if (/lowest/i.test(question) && /highest/i.test(question)) {
     return clarify(

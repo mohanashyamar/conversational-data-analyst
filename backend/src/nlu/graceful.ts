@@ -658,15 +658,12 @@ export function handleGracefully(
   const activeFollowUp =
     history.some((turn) => turn.spec) &&
     (text.split(/\s+/).filter(Boolean).length <= 12 ||
-      /\b(those|that|them|same|what about|and for|why|break|now)\b/.test(text) ||
-      /அத|என்ன|क्या|उन/.test(effective));
+      /\b(those|that|them|same|what about|and for|why|break|now)\b/.test(text));
   const nonsense =
     !activeFollowUp &&
     !hasDataIntent(effective) &&
     !hasDataIntent(text) &&
-    !/\b(hi|hello|hey|thanks|thank you|help|bye|vanakkam|namaste)\b/i.test(effective) &&
-    !/[\u0B80-\u0BFF]/.test(effective) &&
-    !/[\u0900-\u097F]/.test(effective) &&
+    !/\b(hi|hello|hey|thanks|thank you|help|bye)\b/i.test(effective) &&
     normalizeQuestion(effective)
       .split(/\s+/)
       .filter((token) => token.length > 2).length >= 2 &&

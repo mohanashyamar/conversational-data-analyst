@@ -45,11 +45,11 @@ describe('v8 root-cause regressions', () => {
   it('covers October through December instead of October only', async () => {
     expect(
       extractEntities(
-        'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?',
+        'How many new SME customers joined Jaipur branches from October to December 2025?',
       ),
     ).toMatchObject({ dateFrom: '2025-10-01', dateTo: '2025-12-31' });
     const data = await ask(
-      'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?',
+      'How many new SME customers joined Jaipur branches from October to December 2025?',
     );
     expect(data.status).toBe('answered');
     expect(data.answerText).toMatch(/\b2\b/);

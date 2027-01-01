@@ -60,8 +60,10 @@ describe('independent review regressions', () => {
     expect(data.table.rows[0].rejected_count).toBe(15);
   });
 
-  it('answers the Tamil first-half Chennai application count with matching dates', async () => {
-    const data = await ask('2026 முதல் ஆறு மாதங்களில் Chennai-ல் எத்தனை applications இருந்தன?');
+  it('answers the Chennai first-half application count with matching dates', async () => {
+    const data = await ask(
+      'How many applications were there in Chennai in the first half of 2026?',
+    );
     expect(data.status).toBe('answered');
     expect(data.table.rows[0].application_count).toBe(43);
     expect(data.assumptions.join(' ')).toMatch(/2026-01-01/);

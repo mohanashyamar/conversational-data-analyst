@@ -1,4 +1,4 @@
-export type SpeechLang = 'en-IN' | 'ta-IN' | 'hi-IN';
+export type SpeechLang = 'en-IN';
 
 export function speechRecognitionSupported(): boolean {
   if (typeof window === 'undefined') return false;

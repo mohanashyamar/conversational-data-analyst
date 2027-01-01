@@ -46,8 +46,8 @@ describe('live accuracy regressions', () => {
     expect(data.answerText.toLowerCase()).toMatch(/highest/);
   });
 
-  it('counts December 2026 customers for a Tamil-English mix', async () => {
-    const data = await ask('last month customers evvalavu?');
+  it('counts customers who joined last month', async () => {
+    const data = await ask('How many customers joined last month?');
     expect(data.status).toBe('answered');
     expect(data.table.rows[0].customer_count).toBe(79);
     expect(data.answerText).toMatch(/79/);

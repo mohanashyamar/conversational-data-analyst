@@ -333,7 +333,7 @@ function genericConstraintPlan(question: string): Interpretation | null {
   const wantsApplications = /\bapplication|onboarding|reject/.test(text);
   if (!wantsValue && !wantsCustomers && !wantsApplications) return null;
   if (
-    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b|\bpercent(?:age)?\b|\bgroup|\bdebit|\bweekend|\bsaturday|\bsunday|\bshare/.test(
+    /\bhow many\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b|\bpercent(?:age)?\b|\bgroup|\bdebit|\bweekend|\bsaturday|\bsunday|\bshare/.test(
       text,
     ) === false
   ) {
@@ -346,7 +346,7 @@ function genericConstraintPlan(question: string): Interpretation | null {
       : wantsCustomers
         ? 'customers'
         : 'onboarding';
-  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
+  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b/.test(text);
   const measures =
     dataset === 'transactions'
       ? /\baverage\b|\bavg\b/.test(text)

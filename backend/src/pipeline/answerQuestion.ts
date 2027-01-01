@@ -16,6 +16,7 @@ import {
   questionGuardMessage,
 } from '../nlu/guards.js';
 import { looksLikeSql } from '../nlu/extract.js';
+import { ENGLISH_ONLY_EXAMPLES, englishOnlyReply, isClearlyNonEnglish } from '../nlu/language.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
 import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
@@ -180,6 +181,21 @@ export async function answerQuestion(
   const hit = cache.get(key);
   if (hit) return { answer: hit, cached: true };
 
+  if (isClearlyNonEnglish(question)) {
+    const answer = presentNonQuery({
+      question,
+      status: 'unsupported',
+      message: englishOnlyReply(),
+      suggestions: [...ENGLISH_ONLY_EXAMPLES],
+      confidence: 1,
+      provider: 'mock',
+      providerLabel: 'Guard',
+      interpretedAs: 'Interpreted as: the question needs to be asked in English',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
+
   const graceful = handleGracefully(question, history);
   if (graceful.block) {
     const answer = presentNonQuery({
@@ -284,8 +300,8 @@ export async function answerQuestion(
     (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) &&
     interpretation.kind !== 'chat' &&
     (interpretation.kind === 'unsafe' ||
-      /\band\b|\baur\b|और|மற்றும்/.test(effective) ||
-      /\bpercentage change\b|\bpercent change\b|சதவீத|प्रतिशत/.test(effective))
+      /\band\b/.test(effective) ||
+      /\bpercentage change\b|\bpercent change\b/.test(effective))
   ) {
     interpretation = await currentAnalyst().interpret(
       `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,

@@ -64,7 +64,7 @@ export function metaGuidance(question: string): string | null {
     return `${CAPABILITY_HINT} Ask a question, or pick one of the suggestions.`;
   }
   if (
-    /^(hi|hello|hey|good morning|good afternoon|good evening|namaste)$/.test(text) ||
+    /^(hi|hello|hey|good morning|good afternoon|good evening)$/.test(text) ||
     /^(hi|hello|hey)\b/.test(text)
   ) {
     return `Hello. ${CAPABILITY_HINT} Try one of the suggestions to get started.`;

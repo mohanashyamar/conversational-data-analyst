@@ -8,7 +8,6 @@ const STOPWORDS = new Set(
 a an the and or of for to in on at by with from during between vs versus than
 how many much what which who whom whose is are was were be been being do does did
 show give list tell me my our their there here please just also only currently still
-mein hain hai kya the kitne kitna kitni evvalavu vanakkam namaste
 year years month months quarter quarters
 compare comparison
 details detail profile lookup find

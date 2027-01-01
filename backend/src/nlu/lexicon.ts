@@ -239,13 +239,11 @@ export function expandSynonyms(text: string): string {
     .replace(/\bhow many were turned down\b/g, 'how many were rejected')
     .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
     .replace(/\bportfolio\b/g, 'customers')
-    .replace(/\bevvalavu\b|\bevvalo\b|\bethana\b|\bkitna\b|\bkitne\b|\bkitni\b/g, 'how many')
     .replace(/\bhydrabad\b/g, 'hyderabad')
     .replace(/\bbrach\b/g, 'branch')
     .replace(/\btransaktons?\b/g, 'transactions')
     .replace(/\bavrage\b/g, 'average')
     .replace(/\bthrouogh\b/g, 'through')
-    .replace(/\bennaku\b|\bkaattu\b|\bdikhao\b|\bdikhaiye\b/g, 'show')
     .replace(/\bshwo\b|\bshw\b/g, 'show')
     .replace(/\bteh\b/g, 'the')
     .replace(/\bnuber\b/g, 'number')
@@ -256,7 +254,5 @@ export function expandSynonyms(text: string): string {
     .replace(/\bchannle\b/g, 'channel')
     .replace(/\bwhch\b/g, 'which')
     .replace(/\bbrnch\b/g, 'branch')
-    .replace(/\bqtr\b/g, 'quarter')
-    .replace(/முதல் ஆறு மாதங்களில்/g, ' first six months ')
-    .replace(/எத்தனை/g, ' how many ');
+    .replace(/\bqtr\b/g, 'quarter');
 }

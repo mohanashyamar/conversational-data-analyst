@@ -111,8 +111,10 @@ describe('live verification regressions', () => {
     expect(data.table.rows.some((row: { city?: string }) => Boolean(row.city))).toBe(true);
   });
 
-  it('states the total for a Tamil how-many question', async () => {
-    const data = await ask('2026 முதல் ஆறு மாதங்களில் Chennai-ல் எத்தனை applications இருந்தன?');
+  it('states the total for a Chennai first-half how-many question', async () => {
+    const data = await ask(
+      'How many applications were there in Chennai in the first half of 2026?',
+    );
     expect(data.answerText).toMatch(/43/);
   });
 

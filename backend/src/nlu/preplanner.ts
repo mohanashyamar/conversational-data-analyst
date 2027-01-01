@@ -23,7 +23,7 @@ function queryInterpretation(spec: QuerySpec): Interpretation {
 }
 
 const COMPLEX =
-  /\b(by|which|compare|versus|vs|top|bottom|rate|share|percent|percentage|fraction|list|why|weekday|monthly|quarterly|yearly|group|grouped|rank|lowest|highest|average|avg|each|per|trend|breakdown|instead|only|more|less|than|difference|adhigam|zyada|kam|jyada)\b|அதிகம்|விட|ज़्यादा|ज्यादा|कम|அதிக/i;
+  /\b(by|which|compare|versus|vs|top|bottom|rate|share|percent|percentage|fraction|list|why|weekday|monthly|quarterly|yearly|group|grouped|rank|lowest|highest|average|avg|each|per|trend|breakdown|instead|only|more|less|than|difference)\b/i;
 
 function datasetOf(text: string): QuerySpec['dataset'] | null {
   const customers = /\bcustomers?\b/.test(text);

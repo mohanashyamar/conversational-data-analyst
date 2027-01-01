@@ -14,8 +14,6 @@ const cases: Array<{ question: string; kind: 'chat' | 'refuse' | 'query' }> = [
   { question: 'Goodbye', kind: 'chat' },
   { question: 'Nice, well done', kind: 'chat' },
   { question: 'This is wrong', kind: 'chat' },
-  { question: 'Vanakkam', kind: 'chat' },
-  { question: 'Namaste, kaise ho?', kind: 'chat' },
   { question: 'What is the weather in Pune?', kind: 'refuse' },
   { question: "Tell me today's news", kind: 'refuse' },
   { question: 'Write me a Python script', kind: 'refuse' },
@@ -42,9 +40,8 @@ describe('conversational classifier', () => {
     expect(chatReplyHasDataNumber(match?.reply ?? '')).toBe(false);
   });
 
-  it('replies in Tamil and Hindi for mixed greetings', () => {
-    expect(classifyConversation('Vanakkam')?.reply).toMatch(/வணக்கம்|நான்/);
-    expect(classifyConversation('Namaste')?.reply).toMatch(/नमस्ते|मैं/);
+  it('keeps greeting replies in English', () => {
+    expect(classifyConversation('Hello')?.reply).toMatch(/Hello, I'm Asha/);
   });
 });
 

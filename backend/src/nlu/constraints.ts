@@ -88,7 +88,7 @@ export function detectConstraints(question: string): DetectedConstraint[] {
 export function alignMeasureIntent(question: string, spec: QuerySpec): QuerySpec {
   const text = expandSynonyms(normalizeQuestion(question));
   if (spec.dataset !== 'transactions' || spec.intent === 'list') return spec;
-  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
+  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b/.test(text);
   const valueIntent = /\bvalue\b|\bamount\b|\btotal\b|\bvolume\b|\bsum\b|\bmoney\b/.test(text);
   const asksTransactionCount = /\bhow many\b(?:\s+\w+){0,3}\s+transactions?\b/.test(text);
   const distinctCustomers =

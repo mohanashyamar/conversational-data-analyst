@@ -46,14 +46,14 @@ export const EVAL_CASES: EvalCase[] = [
     kind: 'answer',
   },
   {
-    id: 'hindi-mix',
-    question: '2025 mein kitne corporate customers the?',
+    id: 'corporate-2025',
+    question: 'How many corporate customers joined in 2025?',
     sql: `SELECT COUNT(*) AS n FROM customers WHERE segment = 'Corporate' AND onboarded_at >= '2025-01-01' AND onboarded_at <= '2025-12-31'`,
     kind: 'answer',
   },
   {
-    id: 'tamil-mix',
-    question: 'Hyderabad-ல் எத்தனை pending applications?',
+    id: 'hyderabad-pending',
+    question: 'How many pending applications are there in Hyderabad?',
     sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.city = 'Hyderabad' AND a.status = 'pending'`,
     kind: 'answer',
   },
@@ -259,14 +259,14 @@ export const STRICT_CASES: EvalCase[] = [
   },
   {
     id: 'x6-jaipur-sme-oct-dec',
-    question: 'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?',
+    question: 'How many new SME customers joined Jaipur branches from October to December 2025?',
     sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Jaipur' AND c.segment = 'SME' AND c.onboarded_at >= '2025-10-01' AND c.onboarded_at <= '2025-12-31'`,
     kind: 'answer',
   },
   {
     id: 'x7-west-corporate-identity',
     question:
-      'West region-ல 2026 Q1-ல corporate applications-ல failed identity verification காரணமாக எத்தனை reject ஆச்சு?',
+      'How many West region corporate applications in Q1 2026 were rejected for failed identity verification?',
     sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.region = 'West' AND a.segment = 'Corporate' AND a.status = 'rejected' AND a.rejection_reason = 'Failed identity verification' AND a.submitted_at >= '2026-01-01' AND a.submitted_at <= '2026-03-31'`,
     kind: 'answer',
   },
@@ -326,13 +326,13 @@ export const STRICT_CASES: EvalCase[] = [
   },
   {
     id: 'y6-kolkata-dormant-2026',
-    question: 'Kolkata mein kitne customers aise hain jo abhi dormant hain aur 2026 mein join kiye the?',
+    question: 'How many dormant customers in Kolkata joined in 2026?',
     sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Kolkata' AND c.status = 'Dormant' AND c.onboarded_at >= '2026-01-01' AND c.onboarded_at <= '2026-12-31'`,
     kind: 'answer',
   },
   {
     id: 'y7-chennai-retail-2025',
-    question: 'Chennai T Nagar-ல 2025-ம் வருஷம் எத்தனை Retail customers சேர்ந்தாங்க?',
+    question: 'How many Retail customers joined Chennai T Nagar in 2025?',
     sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.name = 'Chennai T Nagar' AND c.segment = 'Retail' AND c.onboarded_at >= '2025-01-01' AND c.onboarded_at <= '2025-12-31'`,
     kind: 'answer',
   },
@@ -358,7 +358,8 @@ export const STRICT_CASES: EvalCase[] = [
   },
   {
     id: 'n9-pune-distinct-retail-online',
-    question: 'In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?',
+    question:
+      'In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?',
     sql: `SELECT COUNT(DISTINCT c.id) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE c.segment = 'Retail' AND t.channel = 'online' AND b.name = 'Pune FC Road' AND t.occurred_at >= '2025-04-01' AND t.occurred_at <= '2025-06-30'`,
     kind: 'answer',
   },

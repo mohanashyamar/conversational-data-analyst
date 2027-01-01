@@ -149,7 +149,7 @@ export function findUnknownPlace(question: string): string | null {
         PLACE_STOP.has(token) ||
         PLACE_BREAK.has(token) ||
         nonPlaces.has(token) ||
-        /^(?:20\d{2}|q[1-4])$/.test(token)
+        /^(?:20\d{2}(?:-\d{2})?|q[1-4](?:-?20\d{2})?|20\d{2}-q[1-4])$/.test(token)
       ) {
         break;
       }

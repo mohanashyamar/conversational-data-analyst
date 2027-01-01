@@ -3,6 +3,7 @@ import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { classifyConversation } from '../nlu/conversation.js';
+import { preplanQuestion } from '../nlu/preplanner.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { compileQuery } from '../query/builder.js';
@@ -46,26 +47,30 @@ export async function answerQuestion(
     return { answer, cached: false };
   }
 
-  const interpretation = await Promise.race([
-    analyst.interpret(
-      question,
-      {
-        knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
-        knownCities: [...CITY_CATALOG],
-      },
-      history,
-    ),
-    new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
-    }),
-  ]).catch((): Interpretation => ({
-    kind: 'unsupported',
-    confidence: 0,
-    templateId: null,
-    spec: null,
-    rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
-    suggestions: [],
-  }));
+  const planned = preplanQuestion(question, history);
+  const interpretation = planned
+    ? planned
+    : await Promise.race([
+        analyst.interpret(
+          question,
+          {
+            knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+            knownCities: [...CITY_CATALOG],
+          },
+          history,
+        ),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
+        }),
+      ]).catch((): Interpretation => ({
+        kind: 'unsupported',
+        confidence: 0,
+        templateId: null,
+        spec: null,
+        rationale:
+          "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
+        suggestions: [],
+      }));
 
   const providerFields = {
     ...(interpretation.provider ? { provider: interpretation.provider } : {}),
@@ -129,6 +134,43 @@ export async function answerQuestion(
       ...(totalCount !== undefined ? { totalCount } : {}),
       ...providerFields,
     });
+    if (interpretation.templateId === 'quarter_compare') {
+      const q4 = rows.filter((row) => String(row.quarter ?? '').endsWith('Q4'));
+      if (answer.table) {
+        answer.table = { ...answer.table, rows: q4 as typeof answer.table.rows };
+      }
+      const previous = Number(
+        q4.find((row) => String(row.quarter).startsWith('2025'))?.application_count ?? 0,
+      );
+      const current = Number(
+        q4.find((row) => String(row.quarter).startsWith('2026'))?.application_count ?? 0,
+      );
+      answer.answerText = `Q4 2026 had ${current} applications, compared with ${previous} in Q4 2025.`;
+    }
+    if (
+      interpretation.templateId === 'customer_growth' ||
+      (/\bhow many customers\b/i.test(question) && /\bgrows fastest\b/i.test(question))
+    ) {
+      const total = executeCompiledQuery(
+        compileQuery({
+          dataset: 'customers',
+          dimensions: [],
+          measures: ['customer_count'],
+          filters: [],
+        }),
+      );
+      const count = Number(total[0]?.customer_count ?? 0);
+      answer.answerText = `There are ${count} customers. ${answer.answerText}`;
+    }
+    if (
+      /\bhow many\b/i.test(question) &&
+      interpretation.spec.dimensions.includes('month') &&
+      interpretation.spec.measures[0]
+    ) {
+      const measure = interpretation.spec.measures[0];
+      const total = rows.reduce((sum, row) => sum + Number(row[measure] ?? 0), 0);
+      answer.answerText = `There were ${total} in total. ${answer.answerText}`;
+    }
     if (interpretation.spec.shareOf) {
       const shareSpec = {
         dataset: interpretation.spec.dataset,

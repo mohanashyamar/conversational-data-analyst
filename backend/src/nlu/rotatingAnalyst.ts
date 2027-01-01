@@ -57,12 +57,19 @@ export class RotatingAnalyst implements Analyst {
       } catch (error) {
         const message = error instanceof Error ? error.message : 'provider failed';
         failures.push(`${model.label}: ${message}`);
-        const rateLimited = /429|rate/i.test(message);
+        const paymentRequired = /\b402\b/.test(message);
+        const dailyCap = /429/.test(message) && /day|daily|rpd|quota/i.test(message);
         recordAttempt(model.provider, model.model, {
           ok: false,
           latencyMs: Date.now() - started,
           error: message,
-          cooldownMs: rateLimited ? 30_000 : 15_000,
+          cooldownMs: paymentRequired
+            ? 24 * 60 * 60 * 1000
+            : dailyCap
+              ? 6 * 60 * 60 * 1000
+              : /429|rate/i.test(message)
+                ? 30_000
+                : 15_000,
         });
         logger.warn('ai_provider_rotate', {
           provider: model.provider,

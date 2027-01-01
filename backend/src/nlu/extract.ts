@@ -169,6 +169,12 @@ function extractDateRange(text: string): { dateFrom: string | null; dateTo: stri
 }
 
 function extractDates(text: string): { dateFrom: string | null; dateTo: string | null } {
+  const isoMonth = text.match(/\b(20\d{2})-(\d{2})\b/);
+  if (isoMonth?.[1] && isoMonth[2]) {
+    const month = isoMonth[2];
+    const lastDay = ['04', '06', '09', '11'].includes(month) ? '30' : month === '02' ? '28' : '31';
+    return { dateFrom: `${isoMonth[1]}-${month}-01`, dateTo: `${isoMonth[1]}-${month}-${lastDay}` };
+  }
   const ranged = extractDateRange(text);
   if (ranged) return ranged;
 
@@ -265,7 +271,11 @@ export function extractEntities(question: string): ExtractedEntities {
 
   const cities = CITY_CATALOG.filter(
     (city) =>
-      text.includes(city.toLowerCase()) || (city === 'Bengaluru' && text.includes('bangalore')),
+      text.includes(city.toLowerCase()) ||
+      (city === 'Bengaluru' && text.includes('bangalore')) ||
+      (city === 'Mumbai' && text.includes('bombay')) ||
+      (city === 'Chennai' && text.includes('madras')) ||
+      (city === 'Kolkata' && text.includes('calcutta')),
   );
 
   const statuses: string[] = [];

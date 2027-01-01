@@ -214,6 +214,7 @@ export const ALLOWED_CITIES = [
 ] as const;
 
 export const MAX_LIMIT = 50;
+export const MAX_AGGREGATE_LIMIT = 500;
 export const DEFAULT_LIST_LIMIT = 50;
 export const MAX_LIST_OFFSET = 5_000;
 export const MAX_FILTER_VALUES = 12;

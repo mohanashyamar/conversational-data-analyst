@@ -17,6 +17,7 @@ import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_LIST_LIMIT,
   MAX_FILTER_VALUES,
+  MAX_AGGREGATE_LIMIT,
   MAX_LIMIT,
   MAX_LIST_OFFSET,
   QuerySecurityError,
@@ -119,7 +120,7 @@ export const querySpecSchema = z
         direction: z.enum(['asc', 'desc']),
       })
       .optional(),
-    limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+    limit: z.number().int().min(1).max(MAX_AGGREGATE_LIMIT).optional(),
     offset: z.number().int().min(0).max(MAX_LIST_OFFSET).optional(),
     dateField: z.enum(['submitted', 'decided', 'onboarded', 'occurred']).optional(),
     shareOf: z
@@ -207,10 +208,18 @@ export function validateQuerySpec(input: unknown): QuerySpec {
     spec.measures = [];
     spec.dimensions = [];
     if (spec.limit === undefined) spec.limit = DEFAULT_LIST_LIMIT;
+    if (spec.limit > MAX_LIMIT) spec.limit = MAX_LIMIT;
     if (spec.offset === undefined) spec.offset = 0;
   } else {
     if (spec.measures.length < 1) {
       throw new QuerySecurityError('Aggregate queries require at least one measure.');
+    }
+    if (
+      spec.limit !== undefined &&
+      spec.limit <= MAX_LIMIT &&
+      spec.dimensions.some((dimension) => dimension === 'month' || dimension === 'quarter')
+    ) {
+      delete spec.limit;
     }
     if (spec.columns && spec.columns.length > 0) {
       throw new QuerySecurityError('Aggregate queries cannot include list columns.');

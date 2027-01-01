@@ -551,6 +551,23 @@ th {
   min-width: 44px;
 }
 
+.voice-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.voice-toggle input {
+  width: 42px;
+  height: 24px;
+  accent-color: var(--accent);
+}
+
 .skeleton {
   display: grid;
   gap: 8px;

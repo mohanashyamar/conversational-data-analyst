@@ -35,14 +35,7 @@ const DEFINITIONS: ProviderDefinition[] = [
     label: 'Groq',
     keyEnv: ['GROQ_API_KEY', 'LLM_API_KEY'],
     baseUrl: 'https://api.groq.com/openai/v1',
-    models: [
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'llama-3.3-70b-versatile',
-      'qwen/qwen3-32b',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-      'moonshotai/kimi-k2-instruct',
-    ],
+    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
     limits: { rpm: 30, rpd: 100, tpm: 8_000 },
     jsonSchema: true,
   },
@@ -78,7 +71,12 @@ const DEFINITIONS: ProviderDefinition[] = [
     label: 'Gemini',
     keyEnv: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    models: ['gemini-3.8-flash', 'gemini-2.5-flash'],
+    models: [
+      'gemini-2.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+    ],
     limits: { rpm: 10, rpd: 250, tpm: 250_000 },
     jsonSchema: false,
   },
@@ -194,7 +192,7 @@ export function providerCatalog(): Array<{
     id: definition.id,
     label: definition.label,
     keyEnv: definition.keyEnv,
-    models: definition.models,
+    models: overrideModels(definition.id, definition.models),
     limits: definition.limits,
   }));
 }

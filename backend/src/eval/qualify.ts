@@ -22,8 +22,15 @@ async function main(): Promise<void> {
     console.log('Qualification is opt-in. Set RUN_QUALIFY=1 and provider keys to run it.');
     return;
   }
-  const models = listConfiguredModels();
-  const results: QualificationResult[] = [];
+  const requested = process.env.QUALIFY_MODEL;
+  const models = listConfiguredModels().filter((model) =>
+    requested ? `${model.provider}:${model.model}` === requested : true,
+  );
+  const previous = (await import('../nlu/qualification.js')).readQualifications();
+  const results: QualificationResult[] = previous.filter(
+    (item) =>
+      !models.some((model) => model.provider === item.provider && model.model === item.model),
+  );
   for (const model of models) {
     process.env.AI_PROVIDERS = model.provider;
     let passed = 0;

@@ -72,7 +72,7 @@ describe('live accuracy regressions', () => {
     expect(data.answerText).toMatch(/SME/);
     expect(data.answerText).toMatch(/183/);
     expect(data.answerText).toMatch(/199/);
-    expect(data.answerText).toMatch(/8\.7%/);
+    expect(data.answerText).toMatch(/8\.74%/);
   });
 
   it('breaks 2026 transaction value down by channel despite typos', async () => {

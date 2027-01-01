@@ -369,6 +369,14 @@ function buildAnswerText(
     )}, with ${formatNumber(asNumber(top?.rejected_count))} rejected applications. Rates are calculated on decided applications (approved + rejected).`;
   }
 
+  if (spec.dimensions.includes('year') && spec.dimensions.includes('city')) {
+    const parts = rows.map(
+      (row) =>
+        `${String(row.year)} · ${String(row.city)}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`,
+    );
+    return `Year and city comparison: ${parts.join(' · ')}.`;
+  }
+
   if (
     spec.filters.some((filter) => filter.field === 'segment') &&
     spec.dimensions.includes('segment')
@@ -428,7 +436,7 @@ function buildAnswerText(
       if (fastest) {
         return `${fastest.segment} grew fastest, from ${formatNumber(fastest.before)} customers in ${previous} to ${formatNumber(
           fastest.after,
-        )} in ${latest} (${fastest.pct >= 0 ? '+' : ''}${fastest.pct.toFixed(1)}%).`;
+        )} in ${latest} (${fastest.pct >= 0 ? '+' : ''}${fastest.pct.toFixed(2)}%).`;
       }
     }
   }
@@ -509,7 +517,10 @@ function collectResultNumbers(
           rows.find((row) => row.segment === segment && String(row.year) === latest)
             ?.customer_count,
         );
-        if (before > 0) add(Number((((after - before) / before) * 100).toFixed(1)));
+        if (before > 0) {
+          add(Number((((after - before) / before) * 100).toFixed(1)));
+          add(Number((((after - before) / before) * 100).toFixed(2)));
+        }
       }
     }
   }

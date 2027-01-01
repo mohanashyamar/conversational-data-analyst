@@ -177,7 +177,7 @@ function coerceSpec(input: unknown): unknown {
     throw new QuerySecurityError('Model output included malformed filters.');
   }
   if (record.orderBy === null) delete record.orderBy;
-  if (typeof record.limit === 'number' && record.limit > 50) record.limit = 50;
+  if (typeof record.limit === 'number' && record.limit > 500) record.limit = 500;
   if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);
   if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
   if (typeof record.topN !== 'undefined') record.topN = coerceNumber(record.topN);
@@ -288,7 +288,9 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
   if (typeof value !== 'string' || value.trim() === '') return fallback;
   const text = value.trim();
   if (
-    /^(the user asked|user asks|i need to|let me|we need to|the question is)/i.test(text) ||
+    /^(the user asked|the user wants|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+      text,
+    ) ||
     /\b(chain of thought|reasoning:)\b/i.test(text)
   ) {
     return fallback;
@@ -373,10 +375,10 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
         templateId: null,
         spec: null,
-        rationale:
-          typeof record.rationale === 'string' && record.rationale.trim() !== ''
-            ? record.rationale
-            : 'The question was ambiguous, but the model did not return enough concrete alternatives.',
+        rationale: sanitizePlannerText(
+          record.rationale,
+          'The question was ambiguous, but the model did not return enough concrete alternatives.',
+        ),
         suggestions: fallbackSuggestions,
       };
     }
@@ -385,10 +387,10 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       confidence: typeof record.confidence === 'number' ? record.confidence : 0.45,
       templateId: null,
       spec: null,
-      rationale:
-        typeof record.rationale === 'string' && record.rationale.trim() !== ''
-          ? record.rationale
-          : 'That question could match more than one analysis. Pick the interpretation you meant.',
+      rationale: sanitizePlannerText(
+        record.rationale,
+        'That question could match more than one analysis. Pick the interpretation you meant.',
+      ),
       suggestions: candidates.map((candidate) => candidate.question),
       candidates,
     };

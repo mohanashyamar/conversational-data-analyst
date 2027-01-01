@@ -125,23 +125,25 @@ export function VoiceControls({ draft, onDraft, onAutoSend, spokenText }: VoiceC
           Mic unavailable
         </button>
       )}
-      <label className="voice-label">
+      <label className="voice-toggle">
         <input
           type="checkbox"
+          role="switch"
           checked={autoSend}
           onChange={(event) => setAutoSend(event.target.checked)}
         />
-        Auto-send
+        <span>Auto-send</span>
       </label>
       {synthesisSupported ? (
         <>
-          <label className="voice-label">
+          <label className="voice-toggle">
             <input
               type="checkbox"
+              role="switch"
               checked={readAloud}
               onChange={(event) => setReadAloud(event.target.checked)}
             />
-            Read aloud
+            <span>Read aloud</span>
           </label>
           <button
             className="ghost-btn voice-btn"

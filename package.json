@@ -16,6 +16,7 @@
     "test": "npm run test -w backend && npm run test -w frontend",
     "eval": "npm run eval -w backend",
     "eval:strict": "npm run eval:strict -w backend",
+    "eval:live": "npm run eval:live -w backend",
     "qualify": "npm run qualify -w backend",
     "lint": "eslint .",
     "format": "prettier --write .",

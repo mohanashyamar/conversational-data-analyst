@@ -50,3 +50,10 @@ export class AnalystProviderError extends Error {
     this.name = 'AnalystProviderError';
   }
 }
+
+export class ModelOutputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ModelOutputError';
+  }
+}

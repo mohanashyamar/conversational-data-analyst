@@ -52,9 +52,6 @@ export function AssistantMessage({
     <div className="bubble assistant">
       <p className="answer-text">{answer.answerText}</p>
       {answer.interpretedAs ? <p className="interpreted-as">{answer.interpretedAs}</p> : null}
-      {answer.querySummary && answer.querySummary !== answer.interpretedAs ? (
-        <p className="provider-label">{answer.querySummary}</p>
-      ) : null}
       {answer.backupWarning ? <p className="provider-label">{answer.backupWarning}</p> : null}
       {answer.providerLabel ? (
         <p className="provider-label">Answered with {answer.providerLabel}</p>

@@ -117,6 +117,15 @@ describe('Grok analyst', () => {
       client: clientReturning('SELECT * FROM customers'),
     });
     await expect(analyst.interpret('list customers', context)).rejects.toThrow();
+    const planned = parseModelOutput(
+      JSON.stringify({
+        kind: 'query',
+        rationale: 'Counted customers.',
+        sql: 'SELECT COUNT(*) AS n FROM customers',
+      }),
+    );
+    expect(planned.sql).toMatch(/FROM customers/i);
+    expect(planned.sql).toMatch(/LIMIT/);
   });
 
   it('rejects unknown tables, columns, and values', () => {

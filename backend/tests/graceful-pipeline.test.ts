@@ -25,7 +25,9 @@ describe('graceful handling and LLM-first pipeline', () => {
 
   it('does not treat ordinary words such as through as unknown places', () => {
     expect(
-      questionGuardMessage('How much money moved through branch-channel transfers in Bengaluru in May 2025?'),
+      questionGuardMessage(
+        'How much money moved through branch-channel transfers in Bengaluru in May 2025?',
+      ),
     ).toBeNull();
   });
 
@@ -82,7 +84,9 @@ describe('graceful handling and LLM-first pipeline', () => {
       ),
     ).toBeNull();
     expect(
-      preplanQuestion('In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?'),
+      preplanQuestion(
+        'In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?',
+      ),
     ).toBeNull();
   });
 
@@ -96,7 +100,8 @@ describe('graceful handling and LLM-first pipeline', () => {
     const data = await ask('How many customers are booked at branches in Hyderabad?');
     expect(data.status).toBe('answered');
     expect(data.interpretedAs).toMatch(/^Interpreted as:/);
-    expect(data.interpretedAs).toMatch(/customer_count/);
+    expect(data.interpretedAs).toMatch(/customer/i);
+    expect(data.interpretedAs).not.toMatch(/customer_count|occurred_at| eq /);
     for (const suggestion of data.suggestions ?? []) {
       expect(suggestion).not.toMatch(/constraint_plan|debit_value|:/);
     }

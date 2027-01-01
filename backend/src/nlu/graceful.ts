@@ -190,9 +190,7 @@ function rewriteEntities(question: string): { question: string; notes: string[] 
     }
   }
 
-  const branchPhrase = next.match(
-    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+(?:branch|office)\b/,
-  );
+  const branchPhrase = next.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+(?:branch|office)\b/);
   if (branchPhrase?.[1]) {
     const phrase = branchPhrase[1];
     const knownBranch = BRANCH_CATALOG.some(
@@ -293,12 +291,31 @@ export function handleGracefully(question: string): GracefulResult {
   const text = expandSynonyms(normalizeQuestion(effective));
   const notes = rewritten.notes;
 
+  if (/\bdoing badly\b|\bdoing poorly\b|\bperforming badly\b|\bunderperforming\b/.test(text)) {
+    return {
+      question: effective,
+      notes,
+      block: {
+        status: 'clarify',
+        message: 'Which measure should I use to judge the branches?',
+        suggestions: [
+          'Which branches have the highest rejection rate?',
+          'Which branches have the most pending applications?',
+          'Which branches have the lowest transaction value?',
+        ],
+        interpretedAs: interpretLine({ blocked: 'the performance measure was not named' }),
+      },
+    };
+  }
+
   const unavailable =
     /\bcredit scores?\b|\bcibil\b/.test(text) && !/\bcredit policy\b/.test(text)
       ? 'credit score'
-      : /\b(salary|income|age|gender)\b/.test(text)
-        ? (text.match(/\b(salary|income|age|gender)\b/)?.[1] ?? 'that field')
-        : null;
+      : /\bloan balance\b/.test(text)
+        ? 'loan balance'
+        : /\b(salary|income|age|gender)\b/.test(text)
+          ? (text.match(/\b(salary|income|age|gender)\b/)?.[1] ?? 'that field')
+          : null;
   if (unavailable) {
     return {
       question: effective,
@@ -453,9 +470,7 @@ export function handleGracefully(question: string): GracefulResult {
     };
   }
 
-  const branchPhrase = effective.match(
-    /\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,3})\s+branch\b/,
-  );
+  const branchPhrase = effective.match(/\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,3})\s+branch\b/);
   if (branchPhrase?.[1]) {
     const phrase = branchPhrase[1];
     const knownBranch = BRANCH_CATALOG.some(
@@ -514,7 +529,9 @@ export function handleGracefully(question: string): GracefulResult {
     !/\b(hi|hello|hey|thanks|thank you|help|bye|vanakkam|namaste)\b/i.test(effective) &&
     !/[\u0B80-\u0BFF]/.test(effective) &&
     !/[\u0900-\u097F]/.test(effective) &&
-    normalizeQuestion(effective).split(/\s+/).filter((token) => token.length > 2).length >= 2 &&
+    normalizeQuestion(effective)
+      .split(/\s+/)
+      .filter((token) => token.length > 2).length >= 2 &&
     !/\b(customer|branch|application|transaction|onboard|reject|approv)\b/.test(text) &&
     !CITY_CATALOG.some((city) => text.includes(city.toLowerCase())) &&
     !/\d/.test(text);

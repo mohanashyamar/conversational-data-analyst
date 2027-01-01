@@ -98,7 +98,11 @@ export function looksLikeInternalIdentifier(value: string): boolean {
   );
 }
 
-export function humanizeFollowUps(question: string, spec: QuerySpec, suggestions: string[]): string[] {
+export function humanizeFollowUps(
+  question: string,
+  spec: QuerySpec,
+  suggestions: string[],
+): string[] {
   const cleaned = suggestions
     .map((item) => item.trim())
     .filter((item) => item.length > 0 && !looksLikeInternalIdentifier(item));
@@ -311,8 +315,8 @@ export function buildAssumptions(
   for (const filter of spec.filters) {
     if (filter.field === 'date') continue;
     const value = Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value);
-    const verb = filter.op === 'nin' ? 'Excluded' : 'Filtered';
-    assumptions.push(`${verb} ${filter.field} ${filter.op} ${value}`);
+    const verb = filter.op === 'nin' ? 'excluding' : 'limited to';
+    assumptions.push(`${verb} ${value}`);
   }
 
   if (spec.limit !== undefined) {

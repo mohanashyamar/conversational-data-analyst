@@ -121,6 +121,57 @@ const DATASET_NOUN: Record<QuerySpec['dataset'], string> = {
   transactions: 'transactions',
 };
 
+function naturalMetric(measure: MeasureId, value: string | number | null): string {
+  const formatted = formatValue(value, MEASURE_FORMAT[measure]);
+  const count = asNumber(value);
+  if (measure === 'customer_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} customer${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'transaction_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} transaction${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'application_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'rejected_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} rejected application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'approved_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} approved application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'pending_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} pending application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'transaction_value') return `The total value is ${formatted}`;
+  if (measure === 'avg_transaction_value') return `The average value is ${formatted}`;
+  if (measure === 'rejection_rate') return `The rejection rate is ${formatted}`;
+  if (measure === 'approval_rate') return `The approval rate is ${formatted}`;
+  return `${MEASURE_LABEL[measure]} is ${formatted}`;
+}
+
+function plainInterpretation(spec: QuerySpec): string {
+  const measure = spec.measures[0] ? MEASURE_LABEL[spec.measures[0]].toLowerCase() : 'records';
+  const filters = spec.filters
+    .filter((filter) => filter.field !== 'date')
+    .map((filter) => {
+      const value = Array.isArray(filter.value) ? filter.value.join(' and ') : String(filter.value);
+      if (filter.field === 'txn_type') return `${value} transactions`;
+      if (filter.field === 'channel') return `${value} channel`;
+      return `${value}`;
+    });
+  const dateFrom = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
+  const dateTo = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
+  const period =
+    dateFrom || dateTo
+      ? `${String(dateFrom?.value ?? 'the start')} to ${String(dateTo?.value ?? 'the end')}`
+      : 'all available dates';
+  const grouping =
+    spec.dimensions.length > 0 ? `, grouped by ${spec.dimensions.join(' and ')}` : '';
+  const share = spec.shareOf ? ', as a share of the matching total' : '';
+  const subject = filters.length > 0 ? `${filters.join(', ')}` : spec.dataset;
+  return `Interpreted as: ${measure} for ${subject}, ${period}${grouping}${share}`;
+}
+
 function formatValue(value: string | number | null, format: ValueFormat): string {
   if (value === null) return '—';
   if (format === 'currency') return formatCurrency(asNumber(value));
@@ -332,10 +383,7 @@ function buildAnswerText(
 
   if (spec.dimensions.length === 0) {
     const row = rows[0];
-    const parts = spec.measures.map(
-      (item) =>
-        `${MEASURE_LABEL[item]} is ${formatValue(row?.[item] ?? null, MEASURE_FORMAT[item])}`,
-    );
+    const parts = spec.measures.map((item) => naturalMetric(item, row?.[item] ?? null));
     return `${parts.join('. ')}.`;
   }
 
@@ -679,35 +727,8 @@ export function presentAnswer(args: {
   if (args.provider) answer.provider = args.provider;
   if (args.providerLabel) answer.providerLabel = args.providerLabel;
   answer.resultRows = args.rows.slice(0, 10);
-  const dateFrom = args.spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
-  const dateTo = args.spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
-  answer.interpretedAs =
-    args.interpretedAs ??
-    [
-      'Interpreted as:',
-      args.spec.dataset,
-      args.spec.measures.length > 0 ? `measure ${args.spec.measures.join(', ')}` : 'record list',
-      args.spec.dimensions.length > 0 ? `grouped by ${args.spec.dimensions.join(', ')}` : 'total',
-      args.spec.dataset === 'onboarding'
-        ? `date column ${args.spec.dateField === 'decided' ? 'decided_at' : 'submitted_at'}`
-        : args.spec.dataset === 'transactions'
-          ? 'date column occurred_at'
-          : args.spec.dataset === 'customers'
-            ? 'date column onboarded_at'
-            : null,
-      dateFrom || dateTo
-        ? `period ${String(dateFrom?.value ?? 'start')} to ${String(dateTo?.value ?? 'end')}`
-        : 'period all available dates',
-      args.spec.filters.length > 0
-        ? `filters ${args.spec.filters
-            .filter((filter) => filter.field !== 'date')
-            .map((filter) => `${filter.field} ${filter.op} ${String(filter.value)}`)
-            .join('; ')}`
-        : 'no extra filters',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  answer.querySummary = answer.interpretedAs;
+  answer.interpretedAs = args.interpretedAs ?? plainInterpretation(args.spec);
+  delete answer.querySummary;
   answer.evidence = args.assumptions?.some((item) => item.startsWith('Used a default'))
     ? 'assumed a default'
     : 'clear';

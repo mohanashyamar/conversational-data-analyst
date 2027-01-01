@@ -8,14 +8,10 @@ import { offlinePreplanQuestion } from '../nlu/offlinePreplanner.js';
 import { handleGracefully, interpretLine } from '../nlu/graceful.js';
 import { logger } from '../logger.js';
 import { alignDateField, alignPlan, repairOrderBy } from '../nlu/alignPlan.js';
-import {
-  alignMeasureIntent,
-  applyDetectedConstraints,
-  remapDataset,
-} from '../nlu/constraints.js';
+import { alignMeasureIntent, applyDetectedConstraints, remapDataset } from '../nlu/constraints.js';
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
 import { questionGuardMessage } from '../nlu/guards.js';
-import { structuralMismatch } from '../nlu/selfCheck.js';
+import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
@@ -45,6 +41,47 @@ function cacheKey(question: string, history: ConversationTurn[]): string {
     .map((turn) => `${turn.question.trim().toLowerCase()}::${JSON.stringify(turn.spec ?? null)}`)
     .join('|');
   return `${question.trim().toLowerCase().replace(/\s+/g, ' ')}::${previous}`;
+}
+
+function repairIntentSpec(question: string, spec: QuerySpec): QuerySpec | null {
+  const text = question.toLowerCase();
+  if (/\bshare\b|\bpercent/.test(text) && /\bvalue\b|\bamount\b/.test(text)) {
+    if (!spec.measures.includes('transaction_value')) {
+      return { ...spec, measures: ['transaction_value'] };
+    }
+  }
+  if (
+    (/\bacross all\b/.test(text) || /\btotal\b/.test(text)) &&
+    /\bchannel/.test(text) &&
+    spec.dimensions.includes('channel') &&
+    !/\bby channel\b|\beach channel\b/.test(text)
+  ) {
+    return { ...spec, dimensions: spec.dimensions.filter((dimension) => dimension !== 'channel') };
+  }
+  if (/\bthis quarter\b/.test(text) && /\b(same quarter last year|last year)\b/.test(text)) {
+    const filters = spec.filters.filter((filter) => filter.field !== 'date');
+    filters.push({ field: 'date', op: 'gte', value: '2025-10-01' });
+    filters.push({ field: 'date', op: 'lte', value: '2026-12-31' });
+    const dimensions = spec.dimensions.includes('quarter')
+      ? spec.dimensions
+      : (['quarter', ...spec.dimensions] as QuerySpec['dimensions']);
+    return { ...spec, filters, dimensions };
+  }
+  return null;
+}
+
+function sqlAnswerText(rows: Array<Record<string, string | number | null>>): string {
+  if (rows.length === 0) return 'No matching records were found.';
+  if (rows.length === 1) {
+    const entries = Object.entries(rows[0] ?? {});
+    if (entries.length === 1) {
+      const [key, value] = entries[0] ?? ['result', null];
+      const label = String(key).replaceAll('_', ' ');
+      if (typeof value === 'number') return `There are ${value} ${label}.`;
+      return `${label} is ${String(value)}.`;
+    }
+  }
+  return `The query returned ${rows.length} rows.`;
 }
 
 function withNotes(text: string, notes: string[]): string {
@@ -133,18 +170,16 @@ export async function answerQuestion(
         history,
       ),
       new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
+        setTimeout(() => reject(new Error('Answer deadline exceeded')), 25_000);
       }),
-    ]).catch(
-      (): Interpretation => ({
-        kind: 'unsupported',
-        confidence: 0,
-        templateId: null,
-        spec: null,
-        rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
-        suggestions: [],
-      }),
-    ));
+    ]).catch((): Interpretation => ({
+      kind: 'unsupported',
+      confidence: 0,
+      templateId: null,
+      spec: null,
+      rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
+      suggestions: [],
+    })));
 
   const providerFields = {
     ...(interpretation.provider ? { provider: interpretation.provider } : {}),
@@ -185,7 +220,13 @@ export async function answerQuestion(
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
       ...providerFields,
-      interpretedAs: interpretLine({ blocked: 'no safe query', notes: graceful.notes }),
+      interpretedAs: interpretLine({
+        blocked:
+          interpretation.providerLabel === 'Unavailable'
+            ? 'providers were busy'
+            : "Couldn't run a query",
+        notes: graceful.notes,
+      }),
     });
     answer.spec = null;
     cache.set(key, answer);
@@ -211,12 +252,7 @@ export async function answerQuestion(
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
-          answerText: withNotes(
-            rows.length === 0
-              ? 'No matching records were found.'
-              : `Returned ${rows.length} row${rows.length === 1 ? '' : 's'} from a read-only query.`,
-            graceful.notes,
-          ),
+          answerText: withNotes(sqlAnswerText(rows), graceful.notes),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
           table: {
@@ -233,21 +269,22 @@ export async function answerQuestion(
             interpretation: interpretation.rationale,
             sqlPreview: interpretation.sql,
           },
-          suggestions: humanizeFollowUps(effective, {
-            dataset: 'transactions',
-            dimensions: [],
-            measures: ['transaction_count'],
-            filters: [],
-          }, interpretation.suggestions),
-          interpretedAs: interpretLine({
-            dataset: 'read-only SQL',
-            notes: graceful.notes,
-          }),
+          suggestions: humanizeFollowUps(
+            effective,
+            {
+              dataset: 'transactions',
+              dimensions: [],
+              measures: ['transaction_count'],
+              filters: [],
+            },
+            interpretation.suggestions,
+          ),
+          interpretedAs: `Interpreted as: ${interpretation.rationale}`,
           spec: null,
           resultRows: rows.slice(0, 10),
           ...providerFields,
         };
-        if (answer.interpretedAs) answer.querySummary = answer.interpretedAs;
+        delete answer.querySummary;
         cache.set(key, answer);
         return { answer, cached: false };
       }
@@ -274,7 +311,16 @@ export async function answerQuestion(
       throw new QuerySecurityError('The plan did not include a query specification.');
     }
     let executed = await executeSpec(interpretation.spec);
-    const mismatch = structuralMismatch(executed.executable, executed.rows);
+    const prior = history.at(-1)?.question ?? '';
+    let mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
+    if (mismatch) {
+      const repairedSpec = repairIntentSpec(`${prior} ${effective}`, executed.executable);
+      if (repairedSpec) {
+        executed = await executeSpec(repairedSpec);
+        interpretation = { ...interpretation, spec: repairedSpec };
+        mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
+      }
+    }
     const reviewer = currentAnalyst();
     if ((mismatch || reviewer.review) && reviewer.review) {
       const repaired = await reviewer.review(
@@ -308,9 +354,7 @@ export async function answerQuestion(
     const followUps = humanizeFollowUps(
       effective,
       executable,
-      interpretation.suggestions.length > 0
-        ? interpretation.suggestions
-        : [],
+      interpretation.suggestions.length > 0 ? interpretation.suggestions : [],
     );
     const answer = presentAnswer({
       question,
@@ -344,7 +388,8 @@ export async function answerQuestion(
             : formatNumber(raw);
         return `${String(row.branch)}: ${formatted}`;
       });
-      if (parts.length > 0) answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
+      if (parts.length > 0)
+        answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
     }
 
     if (

@@ -76,7 +76,17 @@ export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
     'region',
     'weekday',
   ],
-  customers: ['segment', 'branch', 'status', 'city', 'region', 'month', 'quarter', 'year', 'weekday'],
+  customers: [
+    'segment',
+    'branch',
+    'status',
+    'city',
+    'region',
+    'month',
+    'quarter',
+    'year',
+    'weekday',
+  ],
   branches: ['branch', 'city', 'region'],
 };
 
@@ -240,7 +250,7 @@ export const MAX_LIST_OFFSET = 5_000;
 export const MAX_FILTER_VALUES = 12;
 
 const FORBIDDEN_SQL =
-  /\b(insert|update|delete|drop|alter|attach|detach|pragma|replace|create|grant|vacuum|reindex|into|exec|execute)\b/i;
+  /\b(insert|update|delete|drop|alter|attach|detach|pragma|create|grant|vacuum|reindex|exec|execute)\b/i;
 
 export function isAllowedTable(value: string): value is AllowedTable {
   return (ALLOWED_TABLES as readonly string[]).includes(value);
@@ -252,7 +262,7 @@ export function isAllowedColumn(table: AllowedTable, column: string): boolean {
 
 export function assertSelectOnly(sql: string): void {
   const trimmed = sql.trim();
-  if (!/^select\b/i.test(trimmed)) {
+  if (!/^(select|with)\b/i.test(trimmed)) {
     throw new QuerySecurityError('Only SELECT statements may be executed.');
   }
   if (trimmed.includes(';') || trimmed.includes('--') || trimmed.includes('/*')) {

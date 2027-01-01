@@ -2,6 +2,7 @@ import type { AiProviderId, ConversationTurn, QuerySpec } from '@cda/shared';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { validateQuerySpec } from '../query/validateSpec.js';
+import { recordAttempt } from './ledger.js';
 import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.js';
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
@@ -18,6 +19,7 @@ import { validateReadOnlySql } from '../query/safeSql.js';
 import { closestSuggestions } from './suggestions.js';
 import {
   AnalystProviderError,
+  ModelOutputError,
   type Analyst,
   type AnalystContext,
   type Interpretation,
@@ -92,13 +94,6 @@ export function extractJsonObject(raw: string): unknown {
   if (trimmed.length > MAX_MODEL_OUTPUT_CHARS) {
     throw new QuerySecurityError('Model output exceeded the maximum allowed size.');
   }
-  if (
-    looksLikeSql(trimmed) ||
-    /\b(select|insert|update|delete|drop|alter)\b[\s\S]*\b(from|into|table)\b/i.test(trimmed)
-  ) {
-    throw new QuerySecurityError('Model output contained SQL. Only a JSON query spec is accepted.');
-  }
-
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] ?? trimmed).trim();
   const objectText = extractBalancedObject(candidate);
@@ -278,6 +273,26 @@ function coerceSpec(input: unknown): unknown {
             : field;
         item.value = canonicalizeValue(String(item.field), item.value);
       }
+      if (typeof item.operator === 'string' && typeof item.op !== 'string') {
+        item.op = item.operator;
+      }
+      if (typeof item.field === 'string') {
+        const field = item.field.trim().toLowerCase();
+        if (
+          [
+            'occurred_at',
+            'submitted_at',
+            'decided_at',
+            'onboarded_at',
+            'occurred',
+            'submitted',
+            'decided',
+            'onboarded',
+          ].includes(field)
+        ) {
+          item.field = 'date';
+        }
+      }
       if (typeof item.op === 'string') {
         const op = item.op.trim().toLowerCase();
         item.op =
@@ -324,9 +339,10 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     .trim();
   if (text === '') return fallback;
   if (
-    /^(the user asked|the user wants|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+    /^(the user asked|the user wants|the user is asking|the user's query|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,
     ) ||
+    /\bspec vocabulary\b/i.test(text) ||
     /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
   ) {
     return fallback;
@@ -475,8 +491,9 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       ? record.answer
       : record.rationale;
 
-  if ((specSource === null || specSource === undefined) && typeof record.sql === 'string') {
-    const sql = validateReadOnlySql(record.sql);
+  const sqlText = typeof record.sql === 'string' ? record.sql.trim() : '';
+  if (sqlText && (specSource === null || specSource === undefined)) {
+    const sql = validateReadOnlySql(sqlText);
     return {
       kind: 'query',
       confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
@@ -499,6 +516,21 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
   try {
     spec = validateQuerySpec(coerceSpec(specSource));
   } catch (error) {
+    if (sqlText) {
+      const sql = validateReadOnlySql(sqlText);
+      return {
+        kind: 'query',
+        confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
+        templateId: null,
+        spec: null,
+        sql,
+        rationale: sanitizePlannerText(
+          rationaleSource,
+          'Mapped the question to a validated read-only SELECT.',
+        ),
+        suggestions: [],
+      };
+    }
     if (error instanceof QuerySecurityError) {
       throw error;
     }
@@ -640,12 +672,21 @@ export class LlmAnalyst implements Analyst {
           rationale: `${fallback.rationale} The live model was unavailable or returned an unusable plan, so the mock interpreter answered instead.`,
         };
       }
-      throw error instanceof AnalystProviderError
-        ? error
-        : new AnalystProviderError(
-            error instanceof Error ? error.message : 'The language model request failed.',
-          );
+      if (error instanceof ModelOutputError || error instanceof AnalystProviderError) throw error;
+      throw new AnalystProviderError(
+        error instanceof Error ? error.message : 'The language model request failed.',
+      );
     }
+  }
+
+  private async completeCounted(
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  ): Promise<string> {
+    if (!this.client) throw new AnalystProviderError('The language model is not configured.');
+    const started = Date.now();
+    const text = await this.client.complete(messages);
+    recordAttempt(this.name, this.model, { ok: true, latencyMs: Date.now() - started });
+    return text;
   }
 
   private stamp(interpretation: Interpretation): Interpretation {
@@ -665,7 +706,7 @@ export class LlmAnalyst implements Analyst {
       throw new AnalystProviderError('The language model is not configured.');
     }
     const system = buildPlannerSystemPrompt(context);
-    const first = await this.client.complete([
+    const first = await this.completeCounted([
       { role: 'system', content: system },
       { role: 'user', content: buildPlannerUserPrompt(question, history) },
     ]);
@@ -676,7 +717,7 @@ export class LlmAnalyst implements Analyst {
     } catch (error) {
       const validationError = error instanceof Error ? error.message : 'Invalid model output.';
       logger.warn('llm_spec_repair', { provider: this.name, error: validationError });
-      const repaired = await this.client.complete([
+      const repaired = await this.completeCounted([
         { role: 'system', content: system },
         {
           role: 'user',
@@ -686,7 +727,7 @@ export class LlmAnalyst implements Analyst {
       try {
         return parseModelOutput(repaired, question);
       } catch (repairError) {
-        throw new AnalystProviderError(
+        throw new ModelOutputError(
           repairError instanceof Error
             ? repairError.message
             : 'The language model returned an unusable query plan.',
@@ -701,7 +742,7 @@ export class LlmAnalyst implements Analyst {
     rows: Array<Record<string, string | number | null>>,
   ): Promise<Interpretation | null> {
     if (!this.client) return null;
-    const raw = await this.client.complete([
+    const raw = await this.completeCounted([
       { role: 'system', content: buildPlannerSystemPrompt({ knownBranches: [], knownCities: [] }) },
       { role: 'user', content: buildSelfCheckPrompt(question, plan, rows.slice(0, 8)) },
     ]);

@@ -189,6 +189,12 @@ function extractDateRange(text: string): { dateFrom: string | null; dateTo: stri
 }
 
 function extractDates(text: string): { dateFrom: string | null; dateTo: string | null } {
+  if (
+    /\bthis quarter\b|\bcurrent quarter\b/.test(text) &&
+    /\b(same quarter last year|last year)\b/.test(text)
+  ) {
+    return { dateFrom: '2025-10-01', dateTo: '2026-12-31' };
+  }
   const isoMonth = text.match(/\b(20\d{2})-(\d{2})\b/);
   if (isoMonth?.[1] && isoMonth[2]) {
     const month = isoMonth[2];

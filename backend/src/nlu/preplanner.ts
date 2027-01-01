@@ -23,7 +23,7 @@ function queryInterpretation(spec: QuerySpec): Interpretation {
 }
 
 const COMPLEX =
-  /\b(by|which|compare|versus|vs|top|bottom|rate|share|percent|percentage|fraction|list|why|weekday|monthly|quarterly|yearly|group|grouped|rank|lowest|highest|average|avg|each|per|trend|breakdown|instead|only)\b/;
+  /\b(by|which|compare|versus|vs|top|bottom|rate|share|percent|percentage|fraction|list|why|weekday|monthly|quarterly|yearly|group|grouped|rank|lowest|highest|average|avg|each|per|trend|breakdown|instead|only|more|less|than|difference|adhigam|zyada|kam|jyada)\b|அதிகம்|விட|ज़्यादा|ज्यादा|कम|அதிக/i;
 
 function datasetOf(text: string): QuerySpec['dataset'] | null {
   const customers = /\bcustomers?\b/.test(text);
@@ -43,7 +43,10 @@ function measureOf(dataset: QuerySpec['dataset'], text: string): MeasureId | nul
     return /\bhow many\b|\bcount\b|\bnumber of\b/.test(text) ? 'customer_count' : null;
   }
   if (dataset === 'transactions') {
-    if (/\bhow many\b|\bcount\b|\bnumber of\b/.test(text) && !/\bvalue\b|\bamount\b|\btotal\b/.test(text)) {
+    if (
+      /\bhow many\b|\bcount\b|\bnumber of\b/.test(text) &&
+      !/\bvalue\b|\bamount\b|\btotal\b/.test(text)
+    ) {
       return 'transaction_count';
     }
     if (/\bvalue\b|\bamount\b|\btotal\b|\bsum\b/.test(text) && !/\bhow many\b/.test(text)) {
@@ -67,7 +70,7 @@ export function preplanQuestion(
 ): Interpretation | null {
   if (history.length > 0) return null;
   const text = textOf(question);
-  if (COMPLEX.test(text)) return null;
+  if (COMPLEX.test(text) || COMPLEX.test(question)) return null;
 
   const dataset = datasetOf(text);
   if (!dataset) return null;
@@ -75,7 +78,8 @@ export function preplanQuestion(
   if (!measure) return null;
 
   const entities = extractEntities(question);
-  if (entities.timeGrain || entities.topN || entities.wantsCompare || entities.wantsRate) return null;
+  if (entities.timeGrain || entities.topN || entities.wantsCompare || entities.wantsRate)
+    return null;
   if (entities.cities.length > 1 || entities.branches.length > 1 || entities.segments.length > 1) {
     return null;
   }

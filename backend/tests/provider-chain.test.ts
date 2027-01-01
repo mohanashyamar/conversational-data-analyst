@@ -101,8 +101,6 @@ describe('provider chain', () => {
         },
       },
     });
-    await expect(analyst.interpret('list customers', context)).rejects.toBeInstanceOf(
-      AnalystProviderError,
-    );
+    await expect(analyst.interpret('list customers', context)).rejects.toThrow(/not valid JSON/i);
   });
 });

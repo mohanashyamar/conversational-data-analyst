@@ -7,14 +7,40 @@ import type { RegisteredModel } from './registry.js';
 import { selectModels } from './rotation.js';
 import {
   AnalystProviderError,
+  ModelOutputError,
   type Analyst,
   type AnalystContext,
   type Interpretation,
 } from './types.js';
 
 const ATTEMPT_TIMEOUT_MS = 8_000;
-const MAX_LIVE_ATTEMPTS = 3;
-const DEADLINE_MS = 22_000;
+const MAX_LIVE_ATTEMPTS = 4;
+const DEADLINE_MS = 25_000;
+
+function analystFor(model: RegisteredModel, deadline: number): LlmAnalyst {
+  return new LlmAnalyst({
+    name: model.provider,
+    providerId: 'openai-compatible',
+    providerLabel: model.label,
+    apiKey: model.apiKey,
+    baseUrl: model.baseUrl,
+    model: model.model,
+    timeoutMs: Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1_000, deadline - Date.now())),
+    fallback: null,
+    ...(model.extraHeaders ? { extraHeaders: model.extraHeaders } : {}),
+  });
+}
+
+function isTransportFailure(message: string): boolean {
+  return /429|503|502|500|504|timeout|timed out|network|unavailable|high demand|rate/i.test(
+    message,
+  );
+}
+
+async function jitter(): Promise<void> {
+  const wait = 200 + Math.floor(Math.random() * 400);
+  await new Promise((resolve) => setTimeout(resolve, wait));
+}
 
 export class RotatingAnalyst implements Analyst {
   readonly name = 'rotation';
@@ -32,47 +58,45 @@ export class RotatingAnalyst implements Analyst {
     const deadline = Date.now() + DEADLINE_MS;
     const chosen = selectModels(this.models, MAX_LIVE_ATTEMPTS);
     const failures: string[] = [];
+    let sawModelResponse = false;
 
     for (const model of chosen) {
       if (Date.now() > deadline) break;
       const started = Date.now();
-      const analyst = new LlmAnalyst({
-        name: model.provider,
-        providerId: 'openai-compatible',
-        providerLabel: model.label,
-        apiKey: model.apiKey,
-        baseUrl: model.baseUrl,
-        model: model.model,
-        timeoutMs: Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1_000, deadline - Date.now())),
-        fallback: null,
-        ...(model.extraHeaders ? { extraHeaders: model.extraHeaders } : {}),
-      });
+      const analyst = analystFor(model, deadline);
       try {
         const result = await analyst.interpret(question, context, history);
-        recordAttempt(model.provider, model.model, {
-          ok: true,
-          latencyMs: Date.now() - started,
-        });
         return { ...result, providerLabel: model.label };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'provider failed';
         failures.push(`${model.label}: ${message}`);
-        const paymentRequired = /\b402\b/.test(message);
-        const dailyCap = /429/.test(message) && /day|daily|rpd|quota/i.test(message);
-        const retryAfter = message.match(/retry-after=(\d+(?:\.\d+)?)/i);
-        const retryMs = retryAfter?.[1] ? Number(retryAfter[1]) * 1000 : 0;
-        recordAttempt(model.provider, model.model, {
-          ok: false,
-          latencyMs: Date.now() - started,
-          error: message,
-          cooldownMs: paymentRequired
-            ? 24 * 60 * 60 * 1000
-            : dailyCap
-              ? 6 * 60 * 60 * 1000
-              : /429|rate/i.test(message)
-                ? Math.max(30_000, retryMs)
-                : 15_000,
-        });
+        const outputFailure = error instanceof ModelOutputError || !isTransportFailure(message);
+        if (outputFailure) {
+          sawModelResponse = true;
+        } else {
+          const paymentRequired = /\b402\b/.test(message);
+          const dailyCap = /429/.test(message) && /day|daily|rpd|quota/i.test(message);
+          const retryAfter = message.match(/retry-after=(\d+(?:\.\d+)?)/i);
+          const retryMs = retryAfter?.[1] ? Number(retryAfter[1]) * 1000 : 0;
+          recordAttempt(model.provider, model.model, {
+            ok: false,
+            latencyMs: Date.now() - started,
+            error: message,
+            cooldownMs: paymentRequired
+              ? 24 * 60 * 60 * 1000
+              : dailyCap
+                ? 6 * 60 * 60 * 1000
+                : /429|rate/i.test(message)
+                  ? Math.max(30_000, retryMs)
+                  : 2_000,
+          });
+          if (
+            /503|timeout|timed out|unavailable|high demand/i.test(message) &&
+            Date.now() < deadline
+          ) {
+            await jitter();
+          }
+        }
         logger.warn('ai_provider_rotate', {
           provider: model.provider,
           model: model.model,
@@ -81,16 +105,18 @@ export class RotatingAnalyst implements Analyst {
       }
     }
 
-    logger.warn('ai_providers_busy', { failures });
+    logger.warn('ai_providers_busy', { failures, sawModelResponse });
     return {
       kind: 'unsupported',
       confidence: 0,
       templateId: null,
       spec: null,
-      rationale: 'AI providers are busy, please retry in a few seconds.',
+      rationale: sawModelResponse
+        ? "I couldn't run a query for that question. Please rephrase it."
+        : 'AI providers are busy, please retry in a few seconds.',
       suggestions: [],
       provider: 'mock',
-      providerLabel: 'Unavailable',
+      providerLabel: sawModelResponse ? 'Planner' : 'Unavailable',
     };
   }
 
@@ -101,20 +127,17 @@ export class RotatingAnalyst implements Analyst {
   ): Promise<Interpretation | null> {
     const model = selectModels(this.models, 1)[0];
     if (!model) return null;
-    const analyst = new LlmAnalyst({
-      name: model.provider,
-      providerId: 'openai-compatible',
-      providerLabel: model.label,
-      apiKey: model.apiKey,
-      baseUrl: model.baseUrl,
-      model: model.model,
-      timeoutMs: ATTEMPT_TIMEOUT_MS,
-      fallback: null,
-      ...(model.extraHeaders ? { extraHeaders: model.extraHeaders } : {}),
-    });
+    const started = Date.now();
+    const analyst = analystFor(model, Date.now() + ATTEMPT_TIMEOUT_MS);
     try {
       return await analyst.review(question, plan, rows);
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'review failed';
+      recordAttempt(model.provider, model.model, {
+        ok: !isTransportFailure(message),
+        latencyMs: Date.now() - started,
+        ...(isTransportFailure(message) ? { error: message, cooldownMs: 2_000 } : {}),
+      });
       return null;
     }
   }

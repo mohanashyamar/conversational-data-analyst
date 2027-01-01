@@ -101,13 +101,26 @@ export function alignShareIntent(question: string, spec: QuerySpec): QuerySpec {
     return spec;
   }
   const denominator = shareDenominatorFilters(question, spec);
+  if (/\bof all rejections\b|\bof the rejections\b|\bof rejections\b/.test(text)) {
+    if (!denominator.some((filter) => filter.field === 'status')) {
+      denominator.push({ field: 'status', op: 'eq', value: 'rejected' });
+    }
+  }
   const measures =
     spec.dataset === 'customers'
       ? (['customer_count'] as QuerySpec['measures'])
       : spec.dataset === 'onboarding'
         ? (['application_count'] as QuerySpec['measures'])
         : spec.measures;
-  const next = { ...spec, measures, shareOf: { filters: denominator } };
+  const dimensions = [...spec.dimensions];
+  if (
+    /\bwithin each\b|\bin each\b|\bper region\b|\bby region\b/.test(text) &&
+    /\bregion/.test(text) &&
+    !dimensions.includes('region')
+  ) {
+    dimensions.push('region');
+  }
+  const next = { ...spec, dimensions, measures, shareOf: { filters: denominator } };
   if (next.orderBy?.measure && !next.measures.includes(next.orderBy.measure)) {
     delete next.orderBy;
   }
@@ -130,7 +143,8 @@ export function alignWeekdayIntent(question: string, spec: QuerySpec): QuerySpec
   if (spec.intent === 'list') return spec;
   if (!/\bweekday\b|\bday of (?:the )?week\b|\bwhich day\b|\bwhat day\b/.test(text)) return spec;
   if (spec.dataset === 'branches') return spec;
-  const measure = spec.measures[0] ?? (spec.dataset === 'transactions' ? 'transaction_count' : 'customer_count');
+  const measure =
+    spec.measures[0] ?? (spec.dataset === 'transactions' ? 'transaction_count' : 'customer_count');
   const next: QuerySpec = {
     ...spec,
     dimensions: ['weekday'],
@@ -168,9 +182,7 @@ export function alignOrderIntent(question: string, spec: QuerySpec): QuerySpec {
     /\bvalue\b|\bamount\b|\bvolume\b|\bmoney\b/.test(text) &&
     !/\baverage\b|\bavg\b/.test(text) &&
     spec.measures.includes('transaction_value');
-  const measure = valueRank
-    ? 'transaction_value'
-    : (spec.orderBy?.measure ?? spec.measures[0]);
+  const measure = valueRank ? 'transaction_value' : (spec.orderBy?.measure ?? spec.measures[0]);
   if (!measure) return spec;
   return {
     ...spec,

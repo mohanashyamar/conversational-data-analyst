@@ -296,7 +296,9 @@ export function buildAssumptions(
 ): string[] {
   const assumptions: string[] = [];
   if (spec.dimensions.length > 0) {
-    assumptions.push(`Grouped by ${spec.dimensions.join(', ')}`);
+    assumptions.push(
+      `Grouped by ${spec.dimensions.map((dimension) => dimension.replaceAll('_', ' ')).join(', ')}`,
+    );
   }
   if (spec.dateField === 'decided') {
     assumptions.push('Dates use the decision date');
@@ -320,7 +322,7 @@ export function buildAssumptions(
   }
 
   if (spec.limit !== undefined) {
-    assumptions.push(`Limit ${spec.limit}`);
+    assumptions.push(`Showing up to ${spec.limit} rows`);
   }
   if (spec.shareOf) {
     assumptions.push('Also computed a share against the broader filter set');

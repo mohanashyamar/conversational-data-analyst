@@ -13,6 +13,14 @@ export function intentMismatch(
 ): string | null {
   const text = textOf(question);
   if (!spec) return null;
+  if (
+    /\bwithin each\b|\bin each\b|\bper region\b/.test(text) &&
+    /\bregion/.test(text) &&
+    /\bpercent|\bshare\b/.test(text) &&
+    !spec.dimensions.includes('region')
+  ) {
+    return 'A share within each region needs one ratio per region.';
+  }
   if (/\bshare\b|\bpercent|\bfraction\b/.test(text) && /\bvalue\b|\bamount\b/.test(text)) {
     if (!spec.measures.includes('transaction_value')) {
       return 'A share of value needs the transaction value, not a count.';

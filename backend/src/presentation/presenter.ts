@@ -166,10 +166,27 @@ function plainInterpretation(spec: QuerySpec): string {
       ? `${String(dateFrom?.value ?? 'the start')} to ${String(dateTo?.value ?? 'the end')}`
       : 'all available dates';
   const grouping =
-    spec.dimensions.length > 0 ? `, grouped by ${spec.dimensions.join(' and ')}` : '';
-  const share = spec.shareOf ? ', as a share of the matching total' : '';
-  const subject = filters.length > 0 ? `${filters.join(', ')}` : spec.dataset;
-  return `Interpreted as: ${measure} for ${subject}, ${period}${grouping}${share}`;
+    spec.dimensions.length > 0
+      ? `, grouped by ${spec.dimensions.map((dimension) => DIMENSION_LABEL[dimension]?.toLowerCase() ?? dimension).join(' and ')}`
+      : '';
+  const share = spec.shareOf
+    ? spec.dimensions.length > 0
+      ? ', as a share within each group'
+      : ', as a share of the matching total'
+    : '';
+  const dateBasis =
+    spec.dataset === 'onboarding'
+      ? spec.dateField === 'decided'
+        ? ', using decision dates'
+        : ', using submission dates'
+      : '';
+  const subject =
+    filters.length > 0
+      ? filters.join(', ')
+      : spec.dataset === 'onboarding'
+        ? 'applications'
+        : spec.dataset;
+  return `Interpreted as: ${measure} for ${subject}, ${period}${dateBasis}${grouping}${share}`;
 }
 
 function formatValue(value: string | number | null, format: ValueFormat): string {

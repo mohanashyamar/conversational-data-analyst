@@ -12,6 +12,13 @@ import { alignMeasureIntent, applyDetectedConstraints, remapDataset } from '../n
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
 import { questionGuardMessage } from '../nlu/guards.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
+import { contradictoryFilters } from '../nlu/contradiction.js';
+import {
+  contextFromSpec,
+  inheritConversationState,
+  previousContext,
+  repairKeepsContext,
+} from '../nlu/followUp.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
@@ -70,18 +77,68 @@ function repairIntentSpec(question: string, spec: QuerySpec): QuerySpec | null {
   return null;
 }
 
+function humanLabel(key: string): string {
+  return key.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatSqlValue(key: string, value: string | number | null): string {
+  if (value === null) return '—';
+  if (typeof value !== 'number') return String(value);
+  if (/value|amount|avg/.test(key) && !/count|percent|share|days/.test(key)) {
+    return formatCurrency(value);
+  }
+  if (/percent|share|rate/.test(key)) return `${value.toFixed(2)}%`;
+  return formatNumber(value);
+}
+
 function sqlAnswerText(rows: Array<Record<string, string | number | null>>): string {
   if (rows.length === 0) return 'No matching records were found.';
   if (rows.length === 1) {
     const entries = Object.entries(rows[0] ?? {});
     if (entries.length === 1) {
       const [key, value] = entries[0] ?? ['result', null];
-      const label = String(key).replaceAll('_', ' ');
-      if (typeof value === 'number') return `There are ${value} ${label}.`;
-      return `${label} is ${String(value)}.`;
+      const label = humanLabel(String(key)).toLowerCase();
+      if (
+        typeof value === 'number' &&
+        /count|customers|transactions|applications/.test(String(key))
+      ) {
+        return `There are ${formatNumber(value)} ${label.replace(/ count$/, '')}.`;
+      }
+      return `${humanLabel(String(key))} is ${formatSqlValue(String(key), value)}.`;
     }
+    return entries
+      .map(([key, value]) => `${humanLabel(key)} is ${formatSqlValue(key, value)}`)
+      .join('. ')
+      .concat('.');
   }
-  return `The query returned ${rows.length} rows.`;
+  const first = rows[0] ?? {};
+  const labelKey = Object.keys(first).find((key) => typeof first[key] === 'string');
+  const valueKey = Object.keys(first).find((key) => typeof first[key] === 'number');
+  if (labelKey && valueKey) {
+    const parts = rows.map(
+      (row) => `${String(row[labelKey])}: ${formatSqlValue(valueKey, row[valueKey] ?? null)}`,
+    );
+    return `${parts.join('. ')}.`;
+  }
+  return `The result lists ${rows.length} rows.`;
+}
+
+function sqlTable(rows: Array<Record<string, string | number | null>>) {
+  const columns = Object.keys(rows[0] ?? { result: null });
+  return {
+    columns: columns.map((key) => ({
+      key,
+      label: humanLabel(key),
+      format: (/value|amount/.test(key) && !/count/.test(key)
+        ? 'currency'
+        : /percent|share|rate/.test(key)
+          ? 'percent'
+          : typeof rows[0]?.[key] === 'number'
+            ? 'number'
+            : 'text') as 'currency' | 'percent' | 'number' | 'text',
+    })),
+    rows,
+  };
 }
 
 function withNotes(text: string, notes: string[]): string {
@@ -204,6 +261,22 @@ export async function answerQuestion(
     return { answer, cached: false };
   }
 
+  if (
+    (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) &&
+    interpretation.kind !== 'unsafe' &&
+    interpretation.kind !== 'chat' &&
+    (/\band\b/.test(effective) || /\bpercentage change\b|\bpercent change\b/.test(effective))
+  ) {
+    interpretation = await currentAnalyst().interpret(
+      `${effective}\nAnswer every part of this question. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,
+      {
+        knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+        knownCities: [...CITY_CATALOG],
+      },
+      history,
+    );
+  }
+
   if (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) {
     const answer = presentNonQuery({
       question,
@@ -237,8 +310,18 @@ export async function answerQuestion(
     if (interpretation.sql && !interpretation.spec) {
       let rows = executeReadOnlySql(interpretation.sql);
       const reviewer = currentAnalyst();
-      if (reviewer.review) {
-        const repaired = await reviewer.review(effective, interpretation.sql, rows);
+      const sqlNeedsReview =
+        rows.length === 0 ||
+        (/\bpercent|\bshare\b/.test(effective) &&
+          !Object.keys(rows[0] ?? {}).some((key) =>
+            /percent|share|numerator|denominator/.test(key),
+          ));
+      if (sqlNeedsReview && reviewer.review) {
+        const repaired = await reviewer.review(
+          `${effective}\nKeep every inherited filter from the conversation state.`,
+          interpretation.sql,
+          rows,
+        );
         if (repaired?.sql) {
           interpretation = { ...interpretation, sql: repaired.sql };
           rows = executeReadOnlySql(repaired.sql);
@@ -248,17 +331,14 @@ export async function answerQuestion(
         }
       }
       if (interpretation.sql && !interpretation.spec) {
-        const columns = Object.keys(rows[0] ?? { result: null });
+        const table = sqlTable(rows);
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
           answerText: withNotes(sqlAnswerText(rows), graceful.notes),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
-          table: {
-            columns: columns.map((key) => ({ key, label: key, format: 'text' as const })),
-            rows,
-          },
+          table,
           explanation: {
             tables: [],
             templateId: 'sql',
@@ -279,8 +359,9 @@ export async function answerQuestion(
             },
             interpretation.suggestions,
           ),
-          interpretedAs: `Interpreted as: ${interpretation.rationale}`,
+          interpretedAs: `Interpreted as: ${sanitizePlannerText(interpretation.rationale, 'a read-only query from the conversation')}`,
           spec: null,
+          ...(previousContext(history) ? { context: previousContext(history)! } : {}),
           resultRows: rows.slice(0, 10),
           ...providerFields,
         };
@@ -296,19 +377,42 @@ export async function answerQuestion(
 
     interpretation = {
       ...interpretation,
-      spec: alignPlan(
+      spec: inheritConversationState(
         effective,
-        applyDetectedConstraints(
+        alignPlan(
           effective,
-          remapDataset(
+          applyDetectedConstraints(
             effective,
-            alignMeasureIntent(effective, alignDateField(effective, interpretation.spec)),
+            remapDataset(
+              effective,
+              alignMeasureIntent(effective, alignDateField(effective, interpretation.spec)),
+            ),
           ),
         ),
+        history,
       ),
     };
     if (!interpretation.spec) {
       throw new QuerySecurityError('The plan did not include a query specification.');
+    }
+    const contradiction = contradictoryFilters(interpretation.spec);
+    if (contradiction) {
+      const answer = presentNonQuery({
+        question,
+        status: 'clarify',
+        message: `${contradiction} No records can match both conditions, so the result is 0.`,
+        suggestions: interpretation.suggestions,
+        confidence: interpretation.confidence,
+        ...providerFields,
+        interpretedAs: 'Interpreted as: contradictory filters, so the matching count is 0',
+      });
+      answer.status = 'answered';
+      answer.spec = interpretation.spec;
+      answer.context = contextFromSpec(interpretation.spec);
+      answer.table = { columns: [], rows: [] };
+      answer.answerText = `${contradiction} No records can match both conditions, so the result is 0.`;
+      cache.set(key, answer);
+      return { answer, cached: false };
     }
     let executed = await executeSpec(interpretation.spec);
     const prior = history.at(-1)?.question ?? '';
@@ -322,18 +426,53 @@ export async function answerQuestion(
       }
     }
     const reviewer = currentAnalyst();
-    if ((mismatch || reviewer.review) && reviewer.review) {
+    if (mismatch && reviewer.review) {
       const repaired = await reviewer.review(
-        effective,
+        `${effective}\nConversation state: ${JSON.stringify(previousContext(history))}`,
         JSON.stringify(executed.executable),
         executed.rows,
       );
-      if (repaired?.spec) {
-        const next = await executeSpec(repaired.spec);
+      if (
+        repaired?.spec &&
+        repairKeepsContext(effective, repaired.spec, history, executed.executable)
+      ) {
+        const kept = inheritConversationState(effective, repaired.spec, history);
+        const next = await executeSpec(kept);
         if (!structuralMismatch(next.executable, next.rows)) {
-          interpretation = { ...interpretation, spec: repaired.spec };
+          interpretation = { ...interpretation, spec: kept };
           executed = next;
+          mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
         }
+      } else if (repaired?.sql) {
+        const repairedRows = executeReadOnlySql(repaired.sql);
+        interpretation = { ...interpretation, sql: repaired.sql, spec: null };
+        const table = sqlTable(repairedRows);
+        const answer: AnalystAnswer = {
+          status: 'answered',
+          question,
+          answerText: withNotes(sqlAnswerText(repairedRows), graceful.notes),
+          presentations: ['table', 'text'],
+          defaultPresentation: 'table',
+          table,
+          explanation: {
+            tables: [],
+            templateId: 'sql',
+            templateLabel: 'Validated read-only query',
+            rowCount: repairedRows.length,
+            filters: [],
+            confidence: interpretation.confidence,
+            interpretation: interpretation.rationale,
+            sqlPreview: repaired.sql,
+          },
+          suggestions: [],
+          interpretedAs: `Interpreted as: ${sanitizePlannerText(repaired.rationale, 'a corrected read-only query')}`,
+          spec: null,
+          resultRows: repairedRows.slice(0, 10),
+          ...(previousContext(history) ? { context: previousContext(history)! } : {}),
+          ...providerFields,
+        };
+        cache.set(key, answer);
+        return { answer, cached: false };
       }
     } else if (mismatch) {
       const answer = presentNonQuery({
@@ -444,21 +583,46 @@ export async function answerQuestion(
     }
 
     if (executable.shareOf) {
+      const measure = executable.measures[0] ?? '';
+      const groupDims = executable.dimensions;
       const shareRows = executeCompiledQuery(
         compileQuery({
           dataset: executable.dataset,
-          dimensions: [],
+          dimensions: groupDims,
           measures: executable.measures,
           filters: executable.shareOf.filters,
+          ...(executable.dateField ? { dateField: executable.dateField } : {}),
         }),
       );
-      const measure = executable.measures[0] ?? '';
-      const part = Number(executed.rows[0]?.[measure] ?? 0);
-      const whole = Number(shareRows[0]?.[measure] ?? 0);
-      if (whole > 0 && part <= whole) {
-        answer.answerText = `${answer.answerText} That is ${part} of ${whole} (${((part / whole) * 100).toFixed(2)}%).`;
-      }
+      const shareParts = executed.rows.map((row) => {
+        const part = Number(row[measure] ?? 0);
+        const match = shareRows.find((candidate) =>
+          groupDims.every(
+            (dimension) => String(candidate[dimension] ?? '') === String(row[dimension] ?? ''),
+          ),
+        );
+        const whole = Number(
+          match?.[measure] ?? (groupDims.length === 0 ? shareRows[0]?.[measure] : 0) ?? 0,
+        );
+        const percent = whole > 0 ? (part / whole) * 100 : 0;
+        const label = groupDims
+          .map((dimension) => String(row[dimension] ?? ''))
+          .filter(Boolean)
+          .join(' ');
+        return { label, part, whole, percent };
+      });
+      const spoken = shareParts
+        .filter((item) => item.whole > 0)
+        .map((item) =>
+          item.label
+            ? `${item.label}: ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%)`
+            : `That is ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%).`,
+        );
+      if (spoken.length > 0) answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;
     }
+
+    answer.spec = executable;
+    answer.context = contextFromSpec(executable);
 
     cache.set(key, answer);
     return { answer, cached: false };

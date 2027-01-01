@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { ApiSuccess, HealthPayload, SuggestionItem } from '@cda/shared';
+import type { ApiSuccess, ConversationTurn, HealthPayload, SuggestionItem } from '@cda/shared';
 import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { config } from '../config.js';
 import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
@@ -114,12 +114,16 @@ apiRouter.get('/overview', (_req, res, next) => {
 apiRouter.post('/ask', async (req, res, next) => {
   try {
     const { question, history } = askBodySchema.parse(req.body);
-    const turns = (history ?? []).map((turn) => ({
-      question: turn.question,
-      ...(turn.answerText ? { answerText: turn.answerText } : {}),
-      ...(turn.spec && typeof turn.spec === 'object' ? { spec: validateQuerySpec(turn.spec) } : {}),
-      ...(Array.isArray(turn.resultRows) ? { resultRows: turn.resultRows } : {}),
-    }));
+    const turns: ConversationTurn[] = (history ?? []).map((turn) => {
+      const mapped: ConversationTurn = { question: turn.question };
+      if (turn.answerText) mapped.answerText = turn.answerText;
+      if (turn.spec && typeof turn.spec === 'object') mapped.spec = validateQuerySpec(turn.spec);
+      if (turn.context && typeof turn.context === 'object') {
+        mapped.context = turn.context as NonNullable<ConversationTurn['context']>;
+      }
+      if (Array.isArray(turn.resultRows)) mapped.resultRows = turn.resultRows;
+      return mapped;
+    });
     const { answer, cached } = await answerQuestion(question, turns);
     const body: ApiSuccess<typeof answer> = {
       success: true,

@@ -107,10 +107,19 @@ export interface QuerySpec {
   unhandledConstraints?: string[];
 }
 
+export interface ConversationContext {
+  dataset?: DatasetId;
+  filters: QueryFilter[];
+  measures: MeasureId[];
+  dateField?: DateField;
+  period?: { from?: string; to?: string };
+}
+
 export interface ConversationTurn {
   question: string;
   answerText?: string;
   spec?: QuerySpec | null;
+  context?: ConversationContext;
   resultRows?: Array<Record<string, string | number | null>>;
 }
 
@@ -218,6 +227,7 @@ export interface AnalystAnswer {
   provider?: AiProviderId;
   providerLabel?: string;
   spec?: QuerySpec | null;
+  context?: ConversationContext;
   evidence?: string;
   backupWarning?: string;
   resultRows?: Array<Record<string, string | number | null>>;

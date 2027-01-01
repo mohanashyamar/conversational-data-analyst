@@ -339,10 +339,10 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     .trim();
   if (text === '') return fallback;
   if (
-    /^(the user asked|the user wants|the user is asking|the user's query|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,
     ) ||
-    /\bspec vocabulary\b/i.test(text) ||
+    /\bspec vocabulary\b|\btyped spec\b|\bin the schema\b/i.test(text) ||
     /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
   ) {
     return fallback;

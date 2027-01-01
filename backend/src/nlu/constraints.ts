@@ -76,8 +76,11 @@ export function detectConstraints(question: string): DetectedConstraint[] {
     const lakh = text.match(/\b(\d+(?:\.\d+)?)\s*lakh/);
     if (lakh?.[1]) found.push({ kind: 'amount', value: `gte:${Number(lakh[1]) * 100_000}` });
   }
-  if (/\bnot retail\b|\bnon[- ]retail\b/.test(text)) {
-    found.push({ kind: 'exclude_segment', value: 'Retail' });
+  for (const segment of ['Retail', 'SME', 'Corporate'] as const) {
+    const token = segment.toLowerCase();
+    if (new RegExp(`\\bnot ${token}\\b|\\bnon[- ]${token}\\b`).test(text)) {
+      found.push({ kind: 'exclude_segment', value: segment });
+    }
   }
   return found;
 }

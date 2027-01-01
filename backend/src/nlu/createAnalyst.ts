@@ -118,6 +118,32 @@ export function createAnalystFromProviders(
 }
 
 export function createAnalyst(): Analyst {
+  if (process.env.STRICT_EVAL === 'fail') {
+    return {
+      name: 'failing-llm',
+      async interpret() {
+        return {
+          kind: 'unsupported',
+          confidence: 0,
+          templateId: null,
+          spec: null,
+          rationale: 'The live model was not called.',
+          suggestions: [],
+          provider: 'mock',
+          providerLabel: 'Deferred',
+        };
+      },
+    };
+  }
+  if (process.env.STRICT_EVAL === 'stub') {
+    return {
+      name: 'stub-llm',
+      async interpret(question) {
+        const { stubInterpretation } = await import('../eval/stubAnalyst.js');
+        return stubInterpretation(question);
+      },
+    };
+  }
   const models = listConfiguredModels().filter((model) => isQualified(model.provider, model.model));
   if (models.length > 0) return new RotatingAnalyst(models, new MockAnalyst());
   return createAnalystFromProviders(config.aiProviders);

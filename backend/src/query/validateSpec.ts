@@ -62,7 +62,7 @@ const filterFieldSchema = z.enum([
   'rejection_reason',
   'region',
 ]);
-const filterOpSchema = z.enum(['eq', 'in', 'nin', 'gte', 'lte']);
+const filterOpSchema = z.enum(['eq', 'in', 'nin', 'gte', 'lte', 'gt', 'lt']);
 const listColumnSchema = z.enum([
   'customer_number',
   'full_name',
@@ -262,8 +262,14 @@ export function validateQuerySpec(input: unknown): QuerySpec {
     }
 
     if (filter.field === 'amount') {
-      if (filter.op !== 'gte' && filter.op !== 'lte' && filter.op !== 'eq') {
-        throw new QuerySecurityError('Amount filters support eq, gte, and lte.');
+      if (
+        filter.op !== 'gte' &&
+        filter.op !== 'lte' &&
+        filter.op !== 'gt' &&
+        filter.op !== 'lt' &&
+        filter.op !== 'eq'
+      ) {
+        throw new QuerySecurityError('Amount filters support eq, gt, gte, lt, and lte.');
       }
       if (typeof filter.value !== 'number' || !Number.isFinite(filter.value) || filter.value < 0) {
         throw new QuerySecurityError('Amount filters must use a non-negative number.');

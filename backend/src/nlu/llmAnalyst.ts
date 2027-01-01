@@ -261,7 +261,11 @@ function coerceSpec(input: unknown): unknown {
               ? 'gte'
               : op === '<='
                 ? 'lte'
-                : op;
+                : op === '>'
+                  ? 'gt'
+                  : op === '<'
+                    ? 'lt'
+                    : op;
       }
       return item;
     });
@@ -292,7 +296,7 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     /^(the user asked|the user wants|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,
     ) ||
-    /\b(chain of thought|reasoning:)\b/i.test(text)
+    /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
   ) {
     return fallback;
   }
@@ -418,12 +422,12 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
       templateId: null,
       spec: null,
-      rationale:
-        typeof record.rationale === 'string' && record.rationale.trim() !== ''
-          ? record.rationale
-          : record.kind === 'unsafe'
-            ? 'The model output was classified as unsafe.'
-            : 'The question could not be mapped to a supported analysis.',
+      rationale: sanitizePlannerText(
+        record.rationale,
+        record.kind === 'unsafe'
+          ? 'The model output was classified as unsafe.'
+          : 'The question could not be mapped to a supported analysis.',
+      ),
       suggestions: fallbackSuggestions,
     };
   }

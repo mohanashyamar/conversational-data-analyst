@@ -34,9 +34,9 @@ interface DatasetPlan {
 
 const MEASURE_SQL: Record<MeasureId, string> = {
   application_count: 'COUNT(*)',
-  approved_count: `SUM(CASE WHEN a.status = 'approved' THEN 1 ELSE 0 END)`,
-  rejected_count: `SUM(CASE WHEN a.status = 'rejected' THEN 1 ELSE 0 END)`,
-  pending_count: `SUM(CASE WHEN a.status = 'pending' THEN 1 ELSE 0 END)`,
+  approved_count: `COALESCE(SUM(CASE WHEN a.status = 'approved' THEN 1 ELSE 0 END), 0)`,
+  rejected_count: `COALESCE(SUM(CASE WHEN a.status = 'rejected' THEN 1 ELSE 0 END), 0)`,
+  pending_count: `COALESCE(SUM(CASE WHEN a.status = 'pending' THEN 1 ELSE 0 END), 0)`,
   rejection_rate: `ROUND(100.0 * SUM(CASE WHEN a.status = 'rejected' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN a.status IN ('approved', 'rejected') THEN 1 ELSE 0 END), 0), 2)`,
   approval_rate: `ROUND(100.0 * SUM(CASE WHEN a.status = 'approved' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN a.status IN ('approved', 'rejected') THEN 1 ELSE 0 END), 0), 2)`,
   transaction_count: 'COUNT(*)',
@@ -222,12 +222,14 @@ function compileFilter(
 ): string {
   const column = filterColumn(dataset, filter.field, dateColumn);
 
-  if (filter.op === 'gte' || filter.op === 'lte') {
+  if (filter.op === 'gte' || filter.op === 'lte' || filter.op === 'gt' || filter.op === 'lt') {
     if (typeof filter.value !== 'string' && typeof filter.value !== 'number') {
       throw new QuerySecurityError('Range filters require a scalar value.');
     }
     params.push(filter.value);
-    return `${column} ${filter.op === 'gte' ? '>=' : '<='} ?`;
+    const operator =
+      filter.op === 'gte' ? '>=' : filter.op === 'lte' ? '<=' : filter.op === 'gt' ? '>' : '<';
+    return `${column} ${operator} ?`;
   }
 
   const values = Array.isArray(filter.value) ? filter.value : [filter.value];

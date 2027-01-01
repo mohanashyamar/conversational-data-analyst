@@ -6,6 +6,8 @@ import { applyFollowUp, matchSpecialQuestion } from './specials.js';
 import type { ConversationTurn } from '@cda/shared';
 import type { Interpretation } from './types.js';
 import { applyDetectedConstraints, missingConstraints } from './constraints.js';
+import { fullyConsumed } from './tokenCoverage.js';
+import { alignMeasureIntent } from './constraints.js';
 
 function textOf(question: string): string {
   return expandSynonyms(normalizeQuestion(question));
@@ -28,11 +30,46 @@ function queryInterpretation(
   };
 }
 
+const OWNED_TEMPLATES = new Set([
+  'customer_lookup',
+  'monthly_segment',
+  'customer_growth',
+  'customer_growth_by_segment',
+  'quarter_compare',
+  'year_city',
+  'region_branch_list',
+  'constraint_plan',
+  'non_retail_inactive_by_city',
+  'mobile_high_value',
+  'debit_value',
+  'kyc_rejections',
+  'h1_applications',
+  'top_avg_customers',
+  'approved_by_decision_month',
+  'corporate_share',
+  'customer_count_period',
+  'rejection_rate_by_branch',
+  'segment_year_city_value',
+  'channel_mix',
+  'top_customers_by_transaction_value',
+  'followup_second_customer',
+  'rejection_reasons',
+  'onboarding',
+  'transactions',
+  'customers',
+  'branches',
+]);
+
 function covered(question: string, interpretation: Interpretation | null): Interpretation | null {
   if (!interpretation || interpretation.kind !== 'query' || !interpretation.spec)
     return interpretation;
-  const spec = applyDetectedConstraints(question, interpretation.spec);
+  if (!interpretation.templateId || !OWNED_TEMPLATES.has(interpretation.templateId)) return null;
+  const spec = alignMeasureIntent(
+    question,
+    applyDetectedConstraints(question, interpretation.spec),
+  );
   if (missingConstraints(question, spec).length > 0) return null;
+  if (!fullyConsumed(question, spec)) return null;
   return { ...interpretation, spec };
 }
 
@@ -41,6 +78,33 @@ export function preplanQuestion(
   history: ConversationTurn[] = [],
 ): Interpretation | null {
   const text = textOf(question);
+
+  if (/\blowest\b/.test(text) && /\bhighest\b/.test(text)) {
+    return {
+      kind: 'clarify',
+      confidence: 0.95,
+      templateId: null,
+      spec: null,
+      rationale:
+        'Do you want the branches with the lowest rejection rate or the highest rejection rate?',
+      suggestions: [
+        'Which branches have the highest rejection rate?',
+        'Which branches have the lowest rejection rate?',
+      ],
+      candidates: [
+        {
+          question: 'Which branches have the highest rejection rate?',
+          label: 'Highest rejection rate',
+        },
+        {
+          question: 'Which branches have the lowest rejection rate?',
+          label: 'Lowest rejection rate',
+        },
+      ],
+      provider: 'mock',
+      providerLabel: 'Pre-planner',
+    };
+  }
 
   if (/\bhow are we doing\b|\bhow is (the )?business\b|\bhow are things\b/.test(text)) {
     return {
@@ -210,6 +274,42 @@ export function preplanQuestion(
     );
   }
 
+  if (
+    /\bbranch/.test(text) &&
+    /\b(north|south|east|west)\b/.test(text) &&
+    /\bwhich|list|sit\b/.test(text)
+  ) {
+    const region = text.match(/\b(north|south|east|west)\b/)?.[1] ?? 'west';
+    return covered(
+      question,
+      queryInterpretation('region_branch_list', 'Listed branches in the requested region.', {
+        dataset: 'branches',
+        intent: 'list',
+        dimensions: [],
+        measures: [],
+        columns: ['name', 'city', 'region'],
+        filters: [{ field: 'region', op: 'eq', value: region[0]!.toUpperCase() + region.slice(1) }],
+        limit: 50,
+      }),
+    );
+  }
+
+  if (
+    /\breject/.test(text) &&
+    /\baddress mismatch\b/.test(text) &&
+    /\b(north|south|east|west)\b/.test(text)
+  ) {
+    return covered(
+      question,
+      queryInterpretation('constraint_plan', 'Counted matching address-mismatch rejections.', {
+        dataset: 'onboarding',
+        dimensions: [],
+        measures: ['rejected_count'],
+        filters: [],
+      }),
+    );
+  }
+
   const special = matchSpecialQuestion(question);
   if (special && special.confidence >= 0.9) {
     return covered(
@@ -227,14 +327,28 @@ function genericConstraintPlan(question: string): Interpretation | null {
   const wantsCustomers = /\bcustomer/.test(text);
   const wantsApplications = /\bapplication|onboarding|reject/.test(text);
   if (!wantsValue && !wantsCustomers && !wantsApplications) return null;
-  if (/\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b/.test(text) === false) {
+  if (
+    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b/.test(
+      text,
+    ) === false
+  ) {
     return null;
   }
 
-  const dataset = wantsValue ? 'transactions' : wantsCustomers ? 'customers' : 'onboarding';
+  const dataset =
+    wantsValue || /\btransfer|debit|credit|online|mobile|atm\b/.test(text)
+      ? 'transactions'
+      : wantsCustomers
+        ? 'customers'
+        : 'onboarding';
+  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
   const measures =
     dataset === 'transactions'
-      ? (['transaction_value'] as const)
+      ? /\baverage\b|\bavg\b/.test(text)
+        ? (['avg_transaction_value'] as const)
+        : countIntent && !/\bvalue\b|\bamount\b|\btotal\b/.test(text)
+          ? (['transaction_count'] as const)
+          : (['transaction_value'] as const)
       : dataset === 'customers'
         ? (['customer_count'] as const)
         : /\breject/.test(text)

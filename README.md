@@ -34,15 +34,16 @@ npm run dev
 
 Then open [http://localhost:5173](http://localhost:5173). The API listens on [http://localhost:4000](http://localhost:4000).
 
-| Command             | Purpose                                                  |
-| ------------------- | -------------------------------------------------------- |
-| `npm install`       | Install workspace dependencies                           |
-| `npm run seed`      | Create `backend/data/banking.db` and load sample data    |
-| `npm run dev`       | Start backend (`tsx watch`) and frontend (Vite) together |
-| `npm test`          | Run backend and frontend tests                           |
-| `npm run typecheck` | Typecheck shared, backend, and frontend                  |
-| `npm run lint`      | ESLint                                                   |
-| `npm run format`    | Prettier                                                 |
+| Command               | Purpose                                                  |
+| --------------------- | -------------------------------------------------------- |
+| `npm install`         | Install workspace dependencies                           |
+| `npm run seed`        | Create `backend/data/banking.db` and load sample data    |
+| `npm run dev`         | Start backend (`tsx watch`) and frontend (Vite) together |
+| `npm test`            | Run backend and frontend tests                           |
+| `npm run typecheck`   | Typecheck shared, backend, and frontend                  |
+| `npm run eval:strict` | Offline strict eval with a failing LLM and a stub LLM    |
+| `npm run lint`        | ESLint                                                   |
+| `npm run format`      | Prettier                                                 |
 
 No API key is required. The default AI provider is a deterministic mock (`AI_PROVIDER=mock`).
 

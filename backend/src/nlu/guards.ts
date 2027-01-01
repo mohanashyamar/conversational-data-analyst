@@ -225,7 +225,7 @@ export function questionGuardMessage(question: string): string | null {
 
   const unsupportedYear = findUnsupportedYear(question);
   if (unsupportedYear) {
-    return `This dataset covers 2025 and 2026 only. “${unsupportedYear}” is outside that range.`;
+    return `This dataset covers 2025 and 2026 only (2025-01-01 through 2026-12-31). “${unsupportedYear}” is outside that range, so there is no data for that period.`;
   }
 
   return null;

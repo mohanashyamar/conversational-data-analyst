@@ -42,17 +42,51 @@ export function detectConstraints(question: string): DetectedConstraint[] {
   for (const [pattern, reason] of REASONS) {
     if (pattern.test(text)) found.push({ kind: 'rejection_reason', value: reason });
   }
-  if (/\bdebit\b/.test(text)) found.push({ kind: 'txn_type', value: 'debit' });
-  if (/\bcredit\b/.test(text) && /\btransaction/.test(text)) {
+  if (/\bdebits?\b/.test(text)) found.push({ kind: 'txn_type', value: 'debit' });
+  if (/\bcredits?\b/.test(text) && /\btransactions?\b/.test(text)) {
     found.push({ kind: 'txn_type', value: 'credit' });
   }
-  if (/\btransfer\b/.test(text)) found.push({ kind: 'txn_type', value: 'transfer' });
-  const lakh = text.match(/\b(\d+(?:\.\d+)?)\s*lakh/);
-  if (lakh?.[1]) found.push({ kind: 'amount', value: String(Number(lakh[1]) * 100_000) });
+  if (/\btransfers?\b/.test(text)) found.push({ kind: 'txn_type', value: 'transfer' });
+  const amountMatch = text.match(
+    /\b(under|below|less than|over|above|more than|at least|at most)\s+(\d+(?:\.\d+)?)\s*(lakh|lakhs|crore|crores)?/,
+  );
+  if (amountMatch?.[1] && amountMatch[2]) {
+    const unit = amountMatch[3] ?? '';
+    const multiplier = unit.startsWith('crore')
+      ? 10_000_000
+      : unit.startsWith('lakh')
+        ? 100_000
+        : 1;
+    const op = /under|below|less than/.test(amountMatch[1])
+      ? 'lt'
+      : /at most/.test(amountMatch[1])
+        ? 'lte'
+        : /at least/.test(amountMatch[1])
+          ? 'gte'
+          : 'gt';
+    found.push({ kind: 'amount', value: `${op}:${Number(amountMatch[2]) * multiplier}` });
+  } else {
+    const lakh = text.match(/\b(\d+(?:\.\d+)?)\s*lakh/);
+    if (lakh?.[1]) found.push({ kind: 'amount', value: `gte:${Number(lakh[1]) * 100_000}` });
+  }
   if (/\bnot retail\b|\bnon[- ]retail\b/.test(text)) {
     found.push({ kind: 'exclude_segment', value: 'Retail' });
   }
   return found;
+}
+
+export function alignMeasureIntent(question: string, spec: QuerySpec): QuerySpec {
+  const text = expandSynonyms(normalizeQuestion(question));
+  if (spec.dataset !== 'transactions' || spec.intent === 'list') return spec;
+  const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
+  const valueIntent = /\bvalue\b|\bamount\b|\btotal\b|\bvolume\b|\bsum\b/.test(text);
+  if (countIntent && !valueIntent) {
+    return { ...spec, measures: ['transaction_count'] };
+  }
+  if (valueIntent && !countIntent && spec.measures.includes('transaction_value') === false) {
+    return { ...spec, measures: ['transaction_value', ...spec.measures] };
+  }
+  return spec;
 }
 
 function filterValues(spec: QuerySpec, field: QueryFilter['field']): string[] {
@@ -116,8 +150,10 @@ export function missingConstraints(question: string, spec: QuerySpec): DetectedC
     if (constraint.kind === 'txn_type')
       return !filterValues(spec, 'txn_type').includes(constraint.value);
     if (constraint.kind === 'amount') {
+      const [op, raw] = constraint.value.split(':');
       return !spec.filters.some(
-        (filter) => filter.field === 'amount' && Number(filter.value) === Number(constraint.value),
+        (filter) =>
+          filter.field === 'amount' && filter.op === op && Number(filter.value) === Number(raw),
       );
     }
     if (constraint.kind === 'exclude_segment') {
@@ -148,7 +184,12 @@ export function applyDetectedConstraints(question: string, spec: QuerySpec): Que
     } else if (constraint.kind === 'exclude_segment') {
       next.filters.push({ field: 'segment', op: 'nin', value: [constraint.value] });
     } else if (constraint.kind === 'amount') {
-      next.filters.push({ field: 'amount', op: 'gte', value: Number(constraint.value) });
+      const [op, raw] = constraint.value.split(':');
+      next.filters.push({
+        field: 'amount',
+        op: (op as QueryFilter['op']) ?? 'gte',
+        value: Number(raw),
+      });
     } else if (
       constraint.kind === 'channel' ||
       constraint.kind === 'city' ||

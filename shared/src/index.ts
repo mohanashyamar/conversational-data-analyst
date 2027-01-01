@@ -73,7 +73,7 @@ export type FilterField =
   | 'txn_type'
   | 'rejection_reason'
   | 'region';
-export type FilterOp = 'eq' | 'in' | 'nin' | 'gte' | 'lte';
+export type FilterOp = 'eq' | 'in' | 'nin' | 'gte' | 'lte' | 'gt' | 'lt';
 export type DateField = 'submitted' | 'decided' | 'onboarded' | 'occurred';
 
 export interface QueryFilter {

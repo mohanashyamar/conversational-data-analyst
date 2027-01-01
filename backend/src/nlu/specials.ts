@@ -156,7 +156,7 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
         measures: ['transaction_count'],
         filters: [
           { field: 'channel', op: 'eq', value: 'mobile' },
-          { field: 'amount', op: 'gte', value: 500000 },
+          { field: 'amount', op: 'gt', value: 500000 },
           ...dates,
           ...(entities.cities[0]
             ? [{ field: 'city' as const, op: 'eq' as const, value: entities.cities[0] }]
@@ -166,7 +166,7 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
     };
   }
 
-  if (/\bdebit\b/.test(text) && /\btransaction/.test(text)) {
+  if (/\bdebits?\b/.test(text) && /\btransactions?\b/.test(text)) {
     return {
       templateId: 'debit_value',
       confidence: 0.93,

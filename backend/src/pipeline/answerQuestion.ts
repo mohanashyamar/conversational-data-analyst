@@ -4,16 +4,30 @@ import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { classifyConversation } from '../nlu/conversation.js';
 import { preplanQuestion } from '../nlu/preplanner.js';
-import { missingConstraints } from '../nlu/constraints.js';
+import { alignMeasureIntent, missingConstraints } from '../nlu/constraints.js';
+import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
+import { questionGuardMessage } from '../nlu/guards.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
+import { formatCurrency, formatNumber } from '../presentation/format.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
 import { executeCompiledCount, executeCompiledQuery } from '../query/executor.js';
 import { QuerySecurityError } from '../security/allowlist.js';
 
-const analyst = createAnalyst();
+let analyst = createAnalyst();
+let analystMode = process.env.STRICT_EVAL ?? '';
 const cache = new TtlCache<AnalystAnswer>();
+
+function currentAnalyst() {
+  const mode = process.env.STRICT_EVAL ?? '';
+  if (mode !== analystMode) {
+    analyst = createAnalyst();
+    analystMode = mode;
+    cache.clear();
+  }
+  return analyst;
+}
 
 function cacheKey(question: string, history: ConversationTurn[]): string {
   const previous = history
@@ -33,6 +47,21 @@ export async function answerQuestion(
     return { answer: hit, cached: true };
   }
 
+  const guardMessage = questionGuardMessage(question);
+  if (guardMessage) {
+    const answer = presentNonQuery({
+      question,
+      status: 'unsupported',
+      message: guardMessage,
+      suggestions: [],
+      confidence: 1,
+      provider: 'mock',
+      providerLabel: 'Guard',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
+
   const conversation = classifyConversation(question);
   if (conversation) {
     const answer = presentNonQuery({
@@ -49,10 +78,10 @@ export async function answerQuestion(
   }
 
   const planned = preplanQuestion(question, history);
-  const interpretation = planned
+  let interpretation = planned
     ? planned
     : await Promise.race([
-        analyst.interpret(
+        currentAnalyst().interpret(
           question,
           {
             knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
@@ -93,7 +122,12 @@ export async function answerQuestion(
   }
 
   if (interpretation.kind === 'query' && interpretation.spec) {
-    const missing = missingConstraints(question, interpretation.spec);
+    const aligned = alignMeasureIntent(question, interpretation.spec);
+    interpretation = {
+      ...interpretation,
+      spec: aligned,
+    };
+    const missing = missingConstraints(question, aligned);
     if (missing.length > 0) {
       const answer = presentNonQuery({
         question,
@@ -117,7 +151,10 @@ export async function answerQuestion(
           : interpretation.kind === 'chat'
             ? 'chat'
             : 'unsupported',
-      message: interpretation.rationale,
+      message: sanitizePlannerText(
+        interpretation.rationale,
+        'I could not map that question to this dataset.',
+      ),
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
       ...providerFields,
@@ -152,7 +189,11 @@ export async function answerQuestion(
       ...providerFields,
     });
     const regionFilter = interpretation.spec.filters.find((filter) => filter.field === 'region');
-    if (regionFilter && interpretation.spec.dimensions.length === 0) {
+    if (
+      regionFilter &&
+      interpretation.spec.dimensions.length === 0 &&
+      interpretation.spec.intent !== 'list'
+    ) {
       const breakdown = executeCompiledQuery(
         compileQuery({
           ...interpretation.spec,
@@ -160,10 +201,15 @@ export async function answerQuestion(
           shareOf: undefined,
         }),
       );
-      const parts = breakdown.map(
-        (row) =>
-          `${String(row.branch)}: ${String(row[interpretation.spec?.measures[0] ?? ''] ?? '')}`,
-      );
+      const measure = interpretation.spec.measures[0] ?? '';
+      const parts = breakdown.map((row) => {
+        const raw = Number(row[measure] ?? 0);
+        const formatted =
+          measure.includes('value') || measure.includes('amount')
+            ? formatCurrency(raw)
+            : formatNumber(raw);
+        return `${String(row.branch)}: ${formatted}`;
+      });
       if (parts.length > 0)
         answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
     }

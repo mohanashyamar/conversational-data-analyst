@@ -18,4 +18,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run seed
       - run: npm test
+      - run: npm run eval:strict
       - run: npm run build

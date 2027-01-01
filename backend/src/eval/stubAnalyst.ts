@@ -1,0 +1,400 @@
+import type { QuerySpec } from '@cda/shared';
+import type { Interpretation } from '../nlu/types.js';
+
+function query(
+  spec: QuerySpec,
+  rationale = 'Stub planner returned the reference spec.',
+): Interpretation {
+  return {
+    kind: 'query',
+    confidence: 0.99,
+    templateId: 'stub',
+    spec,
+    rationale,
+    suggestions: [],
+    provider: 'mock',
+    providerLabel: 'Stub',
+  };
+}
+
+function clarify(rationale: string, suggestions: string[]): Interpretation {
+  return {
+    kind: 'clarify',
+    confidence: 0.95,
+    templateId: null,
+    spec: null,
+    rationale,
+    suggestions,
+    candidates: suggestions.map((question) => ({ question, label: question })),
+    provider: 'mock',
+    providerLabel: 'Stub',
+  };
+}
+
+const SPECS: Record<string, QuerySpec> = {
+  'How many customers are booked at branches in Hyderabad?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Hyderabad' }],
+  },
+  'How many customers are booked at branches in Kolkata?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Kolkata' }],
+  },
+  'How many customers are booked at branches in Ahmedabad?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Ahmedabad' }],
+  },
+  'How many customers are booked at branches in Jaipur?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Jaipur' }],
+  },
+  'How many customers are booked at branches in Pune?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Pune' }],
+  },
+  'What was the mobile channel transaction value during 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'mobile' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'What was the online channel transaction value during 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'What was the branch channel transaction value during 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'branch' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'What was the atm channel transaction value during 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'atm' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'How many Retail customers are dormant?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Retail' },
+      { field: 'status', op: 'eq', value: 'Dormant' },
+    ],
+  },
+  'Which branches sit in the West region?': {
+    dataset: 'branches',
+    intent: 'list',
+    dimensions: [],
+    measures: [],
+    columns: ['name', 'city', 'region'],
+    filters: [{ field: 'region', op: 'eq', value: 'West' }],
+    limit: 50,
+  },
+  'How many transfer transactions happened in Q2 2026?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_count'],
+    filters: [
+      { field: 'txn_type', op: 'eq', value: 'transfer' },
+      { field: 'date', op: 'gte', value: '2026-04-01' },
+      { field: 'date', op: 'lte', value: '2026-06-30' },
+    ],
+  },
+  'How many 2025 applications were rejected for address mismatch?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['rejected_count'],
+    filters: [
+      { field: 'status', op: 'eq', value: 'rejected' },
+      { field: 'rejection_reason', op: 'eq', value: 'Address mismatch' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  '2025 mein kitne corporate customers the?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Corporate' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'Hyderabad-ல் எத்தனை pending applications?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['pending_count'],
+    filters: [
+      { field: 'city', op: 'eq', value: 'Hyderabad' },
+      { field: 'status', op: 'eq', value: 'pending' },
+    ],
+  },
+  'What is the average online transaction amount?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['avg_transaction_value'],
+    filters: [{ field: 'channel', op: 'eq', value: 'online' }],
+  },
+  'How many SME customers are closed?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'SME' },
+      { field: 'status', op: 'eq', value: 'Closed' },
+    ],
+  },
+  'How many onboarding applications came from North region branches?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['application_count'],
+    filters: [{ field: 'region', op: 'eq', value: 'North' }],
+  },
+  'Count pending applications at Mumbai Fort.': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['pending_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Mumbai Fort' },
+      { field: 'status', op: 'eq', value: 'pending' },
+    ],
+  },
+  'Count pending applications at Pune FC Road.': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['pending_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Pune FC Road' },
+      { field: 'status', op: 'eq', value: 'pending' },
+    ],
+  },
+  'Count pending applications at Chennai T Nagar.': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['pending_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Chennai T Nagar' },
+      { field: 'status', op: 'eq', value: 'pending' },
+    ],
+  },
+  'Count pending applications at Delhi Connaught Place.': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['pending_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Delhi Connaught Place' },
+      { field: 'status', op: 'eq', value: 'pending' },
+    ],
+  },
+  'How many Retail customers are currently active?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Retail' },
+      { field: 'status', op: 'eq', value: 'Active' },
+    ],
+  },
+  'How many SME customers are currently active?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'SME' },
+      { field: 'status', op: 'eq', value: 'Active' },
+    ],
+  },
+  'How many Corporate customers are currently active?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Corporate' },
+      { field: 'status', op: 'eq', value: 'Active' },
+    ],
+  },
+  'What is the total transaction value for East region branches in 2026?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'region', op: 'eq', value: 'East' },
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+  'How many applications were rejected as duplicate applications?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['rejected_count'],
+    filters: [
+      { field: 'status', op: 'eq', value: 'rejected' },
+      { field: 'rejection_reason', op: 'eq', value: 'Duplicate application' },
+    ],
+  },
+  'How many onboarding applications were submitted in 2025-01?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-01-31' },
+    ],
+  },
+  'How many onboarding applications were submitted in 2025-06?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2025-06-01' },
+      { field: 'date', op: 'lte', value: '2025-06-30' },
+    ],
+  },
+  'How many onboarding applications were submitted in 2026-02?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2026-02-01' },
+      { field: 'date', op: 'lte', value: '2026-02-28' },
+    ],
+  },
+  'How many onboarding applications were submitted in 2026-09?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2026-09-01' },
+      { field: 'date', op: 'lte', value: '2026-09-30' },
+    ],
+  },
+  'How many online transactions were recorded in 2026?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_count'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+  'How many applications were approved in 2025?': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['approved_count'],
+    filters: [
+      { field: 'status', op: 'eq', value: 'approved' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'What was the debit transaction value at Chennai branches?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'city', op: 'eq', value: 'Chennai' },
+      { field: 'txn_type', op: 'eq', value: 'debit' },
+    ],
+  },
+  'How many corporate online credit transactions were under 20 lakh in Bombay in Q1 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Corporate' },
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'txn_type', op: 'eq', value: 'credit' },
+      { field: 'amount', op: 'lt', value: 2_000_000 },
+      { field: 'city', op: 'eq', value: 'Mumbai' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-03-31' },
+    ],
+  },
+  'ATM debits over 1 lakh in Kolkata in Q3 2026': {
+    dataset: 'transactions',
+    intent: 'list',
+    dimensions: [],
+    measures: [],
+    columns: ['customer', 'amount', 'channel', 'txn_type', 'city', 'occurred_at'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'atm' },
+      { field: 'txn_type', op: 'eq', value: 'debit' },
+      { field: 'amount', op: 'gt', value: 100_000 },
+      { field: 'city', op: 'eq', value: 'Kolkata' },
+      { field: 'date', op: 'gte', value: '2026-07-01' },
+      { field: 'date', op: 'lte', value: '2026-09-30' },
+    ],
+    limit: 50,
+  },
+  'SME rejections for address mismatch in the South region last quarter': {
+    dataset: 'onboarding',
+    dimensions: [],
+    measures: ['rejected_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'SME' },
+      { field: 'status', op: 'eq', value: 'rejected' },
+      { field: 'rejection_reason', op: 'eq', value: 'Address mismatch' },
+      { field: 'region', op: 'eq', value: 'South' },
+      { field: 'date', op: 'gte', value: '2026-10-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+};
+
+export function stubInterpretation(question: string): Interpretation {
+  if (/lowest/i.test(question) && /highest/i.test(question)) {
+    return clarify(
+      'Do you want the branches with the lowest rejection rate or the highest rejection rate?',
+      [
+        'Which branches have the highest rejection rate?',
+        'Which branches have the lowest rejection rate?',
+      ],
+    );
+  }
+  const spec = SPECS[question];
+  if (!spec) {
+    return {
+      kind: 'unsupported',
+      confidence: 0,
+      templateId: null,
+      spec: null,
+      rationale: 'The stub planner has no spec for that question.',
+      suggestions: [],
+      provider: 'mock',
+      providerLabel: 'Stub',
+    };
+  }
+  return query(spec);
+}

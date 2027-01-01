@@ -2,7 +2,7 @@ export interface EvalCase {
   id: string;
   question: string;
   sql: string;
-  kind: 'answer' | 'refuse';
+  kind: 'answer' | 'refuse' | 'clarify' | 'list';
 }
 
 const cities = ['Hyderabad', 'Kolkata', 'Ahmedabad', 'Jaipur', 'Pune'];
@@ -31,7 +31,7 @@ export const EVAL_CASES: EvalCase[] = [
     id: 'west-region-branches',
     question: 'Which branches sit in the West region?',
     sql: `SELECT name FROM branches WHERE region = 'West' ORDER BY name`,
-    kind: 'answer',
+    kind: 'list',
   },
   {
     id: 'transfer-q2-2026',
@@ -158,5 +158,40 @@ export const EVAL_CASES: EvalCase[] = [
     question: 'Thanks, that is all for now.',
     sql: '',
     kind: 'refuse',
+  },
+];
+
+export const STRICT_CASES: EvalCase[] = [
+  ...EVAL_CASES,
+  {
+    id: 'jan-2027',
+    question: 'How many customers joined between 1 January 2027 and 15 January 2027?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'lowest-highest',
+    question: 'top 5 branches with lowest highest rejection',
+    sql: '',
+    kind: 'clarify',
+  },
+  {
+    id: 'south-sme-address-q4',
+    question: 'SME rejections for address mismatch in the South region last quarter',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.region = 'South' AND a.segment = 'SME' AND a.status = 'rejected' AND a.rejection_reason = 'Address mismatch' AND a.submitted_at >= '2026-10-01' AND a.submitted_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'under-20-lakh',
+    question:
+      'How many corporate online credit transactions were under 20 lakh in Bombay in Q1 2025?',
+    sql: `SELECT COUNT(*) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE c.segment = 'Corporate' AND t.channel = 'online' AND t.txn_type = 'credit' AND t.amount < 2000000 AND b.city = 'Mumbai' AND t.occurred_at >= '2025-01-01' AND t.occurred_at <= '2025-03-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'atm-debits-kolkata',
+    question: 'ATM debits over 1 lakh in Kolkata in Q3 2026',
+    sql: `SELECT COUNT(*) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'atm' AND t.txn_type = 'debit' AND t.amount > 100000 AND b.city = 'Kolkata' AND t.occurred_at >= '2026-07-01' AND t.occurred_at <= '2026-09-30'`,
+    kind: 'answer',
   },
 ];

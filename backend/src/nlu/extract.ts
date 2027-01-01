@@ -290,8 +290,8 @@ export function extractEntities(question: string): ExtractedEntities {
   }
   if (/\bpending\b|\bin review\b|\bawaiting\b/.test(text)) statuses.push('pending');
   if (/\bdormant\b/.test(text)) statuses.push('Dormant');
-  if (/\bclosed accounts?\b|\bclosed customers?\b/.test(text)) statuses.push('Closed');
-  if (/\bactive customers?\b|\bactive accounts?\b/.test(text)) statuses.push('Active');
+  if (/\bclosed\b/.test(text)) statuses.push('Closed');
+  if (/\bactive\b/.test(text) && !/\bpending\b/.test(text)) statuses.push('Active');
 
   const channels: string[] = [];
   if (/\bmobile\b/.test(text)) channels.push('mobile');

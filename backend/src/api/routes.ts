@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { ApiSuccess, HealthPayload, SuggestionItem } from '@cda/shared';
 import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { config } from '../config.js';
-import { databaseFileExists } from '../db/connection.js';
+import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
 import { answerQuestion } from '../pipeline/answerQuestion.js';
 import { requestIdOf } from './errors.js';
 import { askBodySchema } from './validation.js';
@@ -31,6 +31,34 @@ apiRouter.get('/suggestions', (_req, res) => {
     meta: { requestId: requestIdOf(res) },
   };
   res.json(body);
+});
+
+apiRouter.get('/overview', (_req, res, next) => {
+  try {
+    const db = getReadOnlyDb();
+    const overview = db
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM branches) AS branches,
+          (SELECT COUNT(*) FROM customers) AS customers,
+          (SELECT COUNT(*) FROM onboarding_applications) AS applications,
+          (SELECT COUNT(*) FROM transactions) AS transactions`,
+      )
+      .get() as {
+      branches: number;
+      customers: number;
+      applications: number;
+      transactions: number;
+    };
+    const body: ApiSuccess<typeof overview> = {
+      success: true,
+      data: overview,
+      meta: { requestId: requestIdOf(res) },
+    };
+    res.json(body);
+  } catch (error) {
+    next(error);
+  }
 });
 
 apiRouter.post('/ask', async (req, res, next) => {

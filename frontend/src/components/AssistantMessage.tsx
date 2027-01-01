@@ -1,0 +1,141 @@
+import { useMemo, useRef, useState } from 'react';
+import type { AnalystAnswer, PresentationKind } from '@cda/shared';
+import { copyChartPng, copyText, tableToCsv, tableToJson } from '../utils/export';
+import { ChartView } from './ChartView';
+import { DataTable, KpiGrid } from './ResultViews';
+
+const LABELS: Record<PresentationKind, string> = {
+  text: 'Answer',
+  table: 'Table',
+  kpi: 'KPI',
+  bar: 'Bar',
+  line: 'Line',
+};
+
+export function AssistantMessage({
+  answer,
+  onSuggestion,
+}: {
+  answer: AnalystAnswer;
+  onSuggestion?: (question: string) => void;
+}) {
+  const available = answer.presentations.filter((kind) => {
+    if (kind === 'table') return Boolean(answer.table);
+    if (kind === 'kpi') return Boolean(answer.kpis?.length);
+    if (kind === 'bar' || kind === 'line') return Boolean(answer.chart);
+    return true;
+  });
+  const [view, setView] = useState<PresentationKind>(
+    available.includes(answer.defaultPresentation) ? answer.defaultPresentation : 'text',
+  );
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
+
+  const chartKind = view === 'line' ? 'line' : 'bar';
+
+  const explanation = useMemo(() => answer.explanation, [answer.explanation]);
+
+  async function handleCopy(kind: 'answer' | 'csv' | 'json' | 'chart'): Promise<void> {
+    try {
+      if (kind === 'answer') await copyText(answer.answerText);
+      if (kind === 'csv' && answer.table) await copyText(tableToCsv(answer.table));
+      if (kind === 'json' && answer.table) await copyText(tableToJson(answer.table));
+      if (kind === 'chart' && chartRef.current) await copyChartPng(chartRef.current);
+      setCopyStatus('Copied');
+      window.setTimeout(() => setCopyStatus(null), 1400);
+    } catch (error) {
+      setCopyStatus(error instanceof Error ? error.message : 'Copy failed');
+    }
+  }
+
+  return (
+    <div className="bubble assistant">
+      <p className="answer-text">{answer.answerText}</p>
+
+      {answer.status === 'answered' ? (
+        <>
+          <div className="toolbar" role="tablist" aria-label="Result presentation">
+            {available.map((kind) => (
+              <button
+                key={kind}
+                className={`tab ${view === kind ? 'active' : ''}`}
+                onClick={() => setView(kind)}
+                type="button"
+              >
+                {LABELS[kind]}
+              </button>
+            ))}
+          </div>
+
+          {view === 'kpi' && answer.kpis ? <KpiGrid items={answer.kpis} /> : null}
+          {view === 'table' && answer.table ? <DataTable table={answer.table} /> : null}
+          {(view === 'bar' || view === 'line') && answer.chart ? (
+            <div ref={chartRef}>
+              <ChartView chart={answer.chart} kind={chartKind} />
+            </div>
+          ) : null}
+
+          <div className="toolbar">
+            <button className="ghost-btn" type="button" onClick={() => void handleCopy('answer')}>
+              Copy answer
+            </button>
+            {answer.table ? (
+              <>
+                <button className="ghost-btn" type="button" onClick={() => void handleCopy('csv')}>
+                  Copy CSV
+                </button>
+                <button className="ghost-btn" type="button" onClick={() => void handleCopy('json')}>
+                  Copy JSON
+                </button>
+              </>
+            ) : null}
+            {answer.chart ? (
+              <button className="ghost-btn" type="button" onClick={() => void handleCopy('chart')}>
+                Copy chart
+              </button>
+            ) : null}
+            {copyStatus ? <span className="copy-status">{copyStatus}</span> : null}
+          </div>
+        </>
+      ) : null}
+
+      {answer.suggestions.length > 0 ? (
+        <div className="chip-row" style={{ justifyContent: 'flex-start' }}>
+          {answer.suggestions.map((suggestion) => (
+            <button
+              className="chip"
+              key={suggestion}
+              type="button"
+              onClick={() => onSuggestion?.(suggestion)}
+            >
+              {suggestion}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <details className="explain">
+        <summary>How I answered this</summary>
+        <dl>
+          <dt>Interpretation</dt>
+          <dd>{explanation.interpretation}</dd>
+          <dt>Tables</dt>
+          <dd>{explanation.tables.join(', ') || 'None'}</dd>
+          <dt>Query template</dt>
+          <dd>
+            {explanation.templateId} — {explanation.templateLabel}
+          </dd>
+          <dt>Rows</dt>
+          <dd>{explanation.rowCount}</dd>
+          <dt>Filters</dt>
+          <dd>{explanation.filters.join('; ') || 'None'}</dd>
+          <dt>Confidence</dt>
+          <dd>{Math.round(explanation.confidence * 100)}%</dd>
+        </dl>
+        {explanation.sqlPreview ? (
+          <pre className="sql-preview">{explanation.sqlPreview}</pre>
+        ) : null}
+      </details>
+    </div>
+  );
+}

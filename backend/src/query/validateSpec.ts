@@ -16,6 +16,8 @@ import {
 const datasetSchema = z.enum(['onboarding', 'transactions', 'customers', 'branches']);
 const dimensionSchema = z.enum([
   'month',
+  'quarter',
+  'year',
   'segment',
   'branch',
   'status',

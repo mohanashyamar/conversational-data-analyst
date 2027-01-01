@@ -104,6 +104,16 @@ function dimensionSql(
         throw new QuerySecurityError('Month bucketing is not available for this dataset.');
       }
       return `strftime('%Y-%m', ${dateColumn})`;
+    case 'quarter':
+      if (!dateColumn) {
+        throw new QuerySecurityError('Quarter bucketing is not available for this dataset.');
+      }
+      return `(strftime('%Y', ${dateColumn}) || '-Q' || ((CAST(strftime('%m', ${dateColumn}) AS INTEGER) + 2) / 3))`;
+    case 'year':
+      if (!dateColumn) {
+        throw new QuerySecurityError('Year bucketing is not available for this dataset.');
+      }
+      return `strftime('%Y', ${dateColumn})`;
     case 'segment':
       return dataset === 'transactions'
         ? 'c.segment'
@@ -261,6 +271,10 @@ export function compileQuery(input: unknown): CompiledQuery {
     sql += ` ORDER BY ${orderExpr} ${spec.orderBy.direction === 'asc' ? 'ASC' : 'DESC'}`;
   } else if (spec.dimensions.includes('month')) {
     sql += ' ORDER BY month ASC';
+  } else if (spec.dimensions.includes('quarter')) {
+    sql += ' ORDER BY quarter ASC';
+  } else if (spec.dimensions.includes('year')) {
+    sql += ' ORDER BY year ASC';
   }
 
   if (spec.limit !== undefined) {

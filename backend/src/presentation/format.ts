@@ -21,6 +21,11 @@ export function formatMonth(value: string): string {
   return date.toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
+export function formatPeriod(value: string): string {
+  if (/^\d{4}-\d{2}$/.test(value)) return formatMonth(value);
+  return value;
+}
+
 export function asNumber(value: string | number | null | undefined): number {
   if (typeof value === 'number') return value;
   if (typeof value === 'string' && value.trim() !== '') {

@@ -10,7 +10,18 @@ export type ValueFormat = 'text' | 'number' | 'currency' | 'percent' | 'date' | 
 export type DatasetId = 'onboarding' | 'transactions' | 'customers' | 'branches';
 
 export type DimensionId =
-  'month' | 'segment' | 'branch' | 'status' | 'customer' | 'channel' | 'city' | 'rejection_reason';
+  | 'month'
+  | 'quarter'
+  | 'year'
+  | 'segment'
+  | 'branch'
+  | 'status'
+  | 'customer'
+  | 'channel'
+  | 'city'
+  | 'rejection_reason';
+
+export type TimeGrain = 'month' | 'quarter' | 'year';
 
 export type MeasureId =
   | 'application_count'

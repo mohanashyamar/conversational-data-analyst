@@ -11,7 +11,14 @@ import type {
 } from '@cda/shared';
 import type { CompiledQuery } from '../query/builder.js';
 import type { QueryRow } from '../query/executor.js';
-import { asNumber, formatCurrency, formatMonth, formatNumber, formatPercent } from './format.js';
+import {
+  asNumber,
+  formatCurrency,
+  formatMonth,
+  formatNumber,
+  formatPercent,
+  formatPeriod,
+} from './format.js';
 
 const MEASURE_LABEL: Record<MeasureId, string> = {
   application_count: 'Applications',
@@ -41,6 +48,8 @@ const MEASURE_FORMAT: Record<MeasureId, ValueFormat> = {
 
 const DIMENSION_LABEL: Record<string, string> = {
   month: 'Month',
+  quarter: 'Quarter',
+  year: 'Year',
   segment: 'Segment',
   branch: 'Branch',
   status: 'Status',
@@ -91,17 +100,19 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
     return undefined;
   }
 
-  const hasMonth = spec.dimensions.includes('month');
-  const seriesDim = spec.dimensions.find((dimension) => dimension !== 'month');
+  const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
+    spec.dimensions.includes(dimension),
+  );
+  const seriesDim = spec.dimensions.find((dimension) => dimension !== timeDim);
 
-  if (hasMonth && seriesDim) {
-    const months = [...new Set(rows.map((row) => String(row.month ?? '')))].sort();
+  if (timeDim && seriesDim) {
+    const periods = [...new Set(rows.map((row) => String(row[timeDim] ?? '')))].sort();
     const seriesKeys = [...new Set(rows.map((row) => String(row[seriesDim] ?? 'Unknown')))];
-    const data = months.map((month) => {
-      const point: Record<string, string | number> = { month: formatMonth(month) };
+    const data = periods.map((period) => {
+      const point: Record<string, string | number> = { [timeDim]: formatPeriod(period) };
       for (const key of seriesKeys) {
         const match = rows.find(
-          (row) => String(row.month) === month && String(row[seriesDim] ?? 'Unknown') === key,
+          (row) => String(row[timeDim]) === period && String(row[seriesDim] ?? 'Unknown') === key,
         );
         point[key] = asNumber(match?.[primary]);
       }
@@ -109,8 +120,8 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
     });
     return {
       kind: 'line',
-      xKey: 'month',
-      xLabel: 'Month',
+      xKey: timeDim,
+      xLabel: DIMENSION_LABEL[timeDim] ?? 'Period',
       yLabel: MEASURE_LABEL[primary],
       valueFormat,
       series: seriesKeys.map((key) => ({ key, label: key })),
@@ -118,17 +129,17 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
     };
   }
 
-  if (hasMonth) {
+  if (timeDim) {
     return {
       kind: 'line',
-      xKey: 'month',
-      xLabel: 'Month',
+      xKey: timeDim,
+      xLabel: DIMENSION_LABEL[timeDim] ?? 'Period',
       yLabel: MEASURE_LABEL[primary],
       valueFormat,
       series: spec.measures.map((measure) => ({ key: measure, label: MEASURE_LABEL[measure] })),
       data: rows.map((row) => {
         const point: Record<string, string | number> = {
-          month: formatMonth(String(row.month ?? '')),
+          [timeDim]: formatPeriod(String(row[timeDim] ?? '')),
         };
         for (const measure of spec.measures) {
           point[measure] = asNumber(row[measure]);
@@ -205,10 +216,20 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
     return `${parts.join('. ')}.`;
   }
 
-  if (spec.dimensions.includes('month') && spec.dimensions.includes('segment')) {
-    return `Monthly onboarding applications are broken out by customer segment across ${
-      new Set(rows.map((row) => row.month)).size
-    } months. Use the line chart to compare Retail, SME, and Corporate trends.`;
+  if (
+    (spec.dimensions.includes('month') ||
+      spec.dimensions.includes('quarter') ||
+      spec.dimensions.includes('year')) &&
+    spec.dimensions.includes('segment')
+  ) {
+    const grain = spec.dimensions.includes('month')
+      ? 'month'
+      : spec.dimensions.includes('quarter')
+        ? 'quarter'
+        : 'year';
+    return `Onboarding applications are broken out by customer segment across ${
+      new Set(rows.map((row) => row[grain])).size
+    } ${grain}s. Use the line chart to compare Retail, SME, and Corporate trends.`;
   }
 
   if (measure === 'rejection_rate' && spec.dimensions.includes('branch')) {
@@ -236,14 +257,17 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
     )} across ${formatNumber(asNumber(top?.transaction_count))} transactions. The table lists the top ${rows.length} customers.`;
   }
 
-  if (spec.dimensions.includes('month')) {
+  const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
+    spec.dimensions.includes(dimension),
+  );
+  if (timeDim) {
     const peak = [...rows].sort((a, b) => asNumber(b[measure]) - asNumber(a[measure]))[0];
-    const peakLabel =
-      typeof peak?.month === 'string' ? formatMonth(peak.month) : String(peak?.month ?? 'A month');
+    const raw = peak?.[timeDim];
+    const peakLabel = typeof raw === 'string' ? formatPeriod(raw) : String(raw ?? 'A period');
     return `${peakLabel} is the peak period for ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
       peak?.[measure] ?? null,
       MEASURE_FORMAT[measure],
-    )}. The chart covers ${new Set(rows.map((row) => row.month)).size} months.`;
+    )}. The chart covers ${new Set(rows.map((row) => row[timeDim])).size} ${timeDim}s.`;
   }
 
   const leader = rows[0];
@@ -271,7 +295,14 @@ function choosePresentations(
   if (chart?.kind === 'bar') presentations.push('bar');
   if (chart?.kind === 'line') presentations.push('line');
   if (chart?.kind === 'line') presentations.push('bar');
-  if (chart?.kind === 'bar' && spec.dimensions.includes('month')) presentations.push('line');
+  if (
+    chart?.kind === 'bar' &&
+    (spec.dimensions.includes('month') ||
+      spec.dimensions.includes('quarter') ||
+      spec.dimensions.includes('year'))
+  ) {
+    presentations.push('line');
+  }
 
   let defaultPresentation: PresentationKind = 'table';
   if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {

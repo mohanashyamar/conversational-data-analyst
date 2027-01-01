@@ -52,9 +52,9 @@ export const DATASET_TABLE: Record<DatasetId, AllowedTable> = {
 };
 
 export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
-  onboarding: ['month', 'segment', 'branch', 'status', 'city', 'rejection_reason'],
-  transactions: ['month', 'segment', 'branch', 'customer', 'channel', 'city'],
-  customers: ['segment', 'branch', 'status', 'city', 'month'],
+  onboarding: ['month', 'quarter', 'year', 'segment', 'branch', 'status', 'city', 'rejection_reason'],
+  transactions: ['month', 'quarter', 'year', 'segment', 'branch', 'customer', 'channel', 'city'],
+  customers: ['segment', 'branch', 'status', 'city', 'month', 'quarter', 'year'],
   branches: ['branch', 'city'],
 };
 

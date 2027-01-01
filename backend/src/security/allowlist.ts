@@ -52,7 +52,16 @@ export const DATASET_TABLE: Record<DatasetId, AllowedTable> = {
 };
 
 export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
-  onboarding: ['month', 'quarter', 'year', 'segment', 'branch', 'status', 'city', 'rejection_reason'],
+  onboarding: [
+    'month',
+    'quarter',
+    'year',
+    'segment',
+    'branch',
+    'status',
+    'city',
+    'rejection_reason',
+  ],
   transactions: ['month', 'quarter', 'year', 'segment', 'branch', 'customer', 'channel', 'city'],
   customers: ['segment', 'branch', 'status', 'city', 'month', 'quarter', 'year'],
   branches: ['branch', 'city'],
@@ -83,6 +92,29 @@ export const ALLOWED_SEGMENTS = ['Retail', 'SME', 'Corporate'] as const;
 export const ALLOWED_APP_STATUSES = ['approved', 'rejected', 'pending'] as const;
 export const ALLOWED_CUSTOMER_STATUSES = ['Active', 'Dormant', 'Closed'] as const;
 export const ALLOWED_CHANNELS = ['branch', 'mobile', 'online', 'atm'] as const;
+export const ALLOWED_BRANCHES = [
+  'Mumbai Fort',
+  'Mumbai Andheri',
+  'Delhi Connaught Place',
+  'Bengaluru MG Road',
+  'Hyderabad Banjara Hills',
+  'Chennai T Nagar',
+  'Pune FC Road',
+  'Kolkata Park Street',
+  'Ahmedabad CG Road',
+  'Jaipur MI Road',
+] as const;
+export const ALLOWED_CITIES = [
+  'Mumbai',
+  'Delhi',
+  'Bengaluru',
+  'Hyderabad',
+  'Chennai',
+  'Pune',
+  'Kolkata',
+  'Ahmedabad',
+  'Jaipur',
+] as const;
 
 export const MAX_LIMIT = 50;
 export const MAX_FILTER_VALUES = 12;

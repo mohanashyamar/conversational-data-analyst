@@ -2,7 +2,9 @@ import { z } from 'zod';
 import type { QuerySpec } from '@cda/shared';
 import {
   ALLOWED_APP_STATUSES,
+  ALLOWED_BRANCHES,
   ALLOWED_CHANNELS,
+  ALLOWED_CITIES,
   ALLOWED_CUSTOMER_STATUSES,
   ALLOWED_SEGMENTS,
   DATASET_DIMENSIONS,
@@ -143,6 +145,8 @@ export function validateQuerySpec(input: unknown): QuerySpec {
     const values = asStringList(filter.value);
     if (filter.field === 'segment') assertAllowedValues('segment', values, ALLOWED_SEGMENTS);
     if (filter.field === 'channel') assertAllowedValues('channel', values, ALLOWED_CHANNELS);
+    if (filter.field === 'branch') assertAllowedValues('branch', values, ALLOWED_BRANCHES);
+    if (filter.field === 'city') assertAllowedValues('city', values, ALLOWED_CITIES);
     if (filter.field === 'status') {
       const allowed =
         spec.dataset === 'customers' ? ALLOWED_CUSTOMER_STATUSES : ALLOWED_APP_STATUSES;

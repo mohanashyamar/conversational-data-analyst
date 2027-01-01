@@ -44,4 +44,26 @@ export const SUGGESTED_QUESTIONS = [
   'Show the top five customers by transaction value.',
   'What is the approval rate by customer segment?',
   'Show monthly transaction volume.',
+  'Show quarterly transaction volume.',
+  'What is the average transaction value by segment?',
+  'Which branches have the highest approval rate?',
+  'Show customer counts by status.',
 ];
+
+export function expandSynonyms(text: string): string {
+  return text
+    .replace(
+      /\baccount openings?\b|\bnew accounts?\b|\bkyc applications?\b|\bkyc\b/g,
+      'onboarding applications',
+    )
+    .replace(/\bclients?\b/g, 'customers')
+    .replace(/\baccounts?\b/g, 'customers')
+    .replace(/\bspend(?:ing)?\b/g, 'transaction value')
+    .replace(/\bpayments?\b|\btxns?\b/g, 'transactions')
+    .replace(/\bdeclined\b|\bturned down\b|\brefused\b|\bdenials?\b/g, 'rejected')
+    .replace(/\bacceptance\b/g, 'approval')
+    .replace(/\bbiggest\b|\blargest\b|\bleading\b|\bhighest value\b/g, 'top')
+    .replace(/\boffices?\b|\blocations?\b/g, 'branches')
+    .replace(/\bversus\b/g, 'vs')
+    .replace(/\bsmes\b/g, 'sme');
+}

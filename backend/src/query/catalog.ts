@@ -172,6 +172,138 @@ export const QUERY_TEMPLATES: Record<string, QueryTemplate> = {
       orderBy: { measure: 'customer_count', direction: 'desc' },
     },
   },
+  quarterly_transaction_volume: {
+    id: 'quarterly_transaction_volume',
+    label: 'Quarterly transaction volume',
+    spec: {
+      dataset: 'transactions',
+      dimensions: ['quarter'],
+      measures: ['transaction_value', 'transaction_count'],
+      filters: [],
+      orderBy: { dimension: 'quarter', direction: 'asc' },
+    },
+  },
+  yearly_onboarding_volume: {
+    id: 'yearly_onboarding_volume',
+    label: 'Yearly onboarding volume',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['year'],
+      measures: ['application_count', 'approved_count', 'rejected_count'],
+      filters: [],
+      orderBy: { dimension: 'year', direction: 'asc' },
+    },
+  },
+  avg_transaction_by_segment: {
+    id: 'avg_transaction_by_segment',
+    label: 'Average transaction value by segment',
+    spec: {
+      dataset: 'transactions',
+      dimensions: ['segment'],
+      measures: ['avg_transaction_value', 'transaction_count'],
+      filters: [],
+      orderBy: { measure: 'avg_transaction_value', direction: 'desc' },
+    },
+  },
+  approval_rate_by_branch: {
+    id: 'approval_rate_by_branch',
+    label: 'Approval rate by branch',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['branch'],
+      measures: ['approval_rate', 'application_count'],
+      filters: [],
+      orderBy: { measure: 'approval_rate', direction: 'desc' },
+    },
+  },
+  rejection_rate_by_segment: {
+    id: 'rejection_rate_by_segment',
+    label: 'Rejection rate by customer segment',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['segment'],
+      measures: ['rejection_rate', 'rejected_count', 'application_count'],
+      filters: [],
+      orderBy: { measure: 'rejection_rate', direction: 'desc' },
+    },
+  },
+  customers_by_status: {
+    id: 'customers_by_status',
+    label: 'Customer counts by status',
+    spec: {
+      dataset: 'customers',
+      dimensions: ['status'],
+      measures: ['customer_count'],
+      filters: [],
+      orderBy: { measure: 'customer_count', direction: 'desc' },
+    },
+  },
+  transaction_value_by_city: {
+    id: 'transaction_value_by_city',
+    label: 'Transaction value by city',
+    spec: {
+      dataset: 'transactions',
+      dimensions: ['city'],
+      measures: ['transaction_value', 'transaction_count'],
+      filters: [],
+      orderBy: { measure: 'transaction_value', direction: 'desc' },
+    },
+  },
+  applications_by_status: {
+    id: 'applications_by_status',
+    label: 'Onboarding applications by status',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['status'],
+      measures: ['application_count'],
+      filters: [],
+      orderBy: { measure: 'application_count', direction: 'desc' },
+    },
+  },
+  top_branches_by_transaction_value: {
+    id: 'top_branches_by_transaction_value',
+    label: 'Top branches by transaction value',
+    spec: {
+      dataset: 'transactions',
+      dimensions: ['branch'],
+      measures: ['transaction_value', 'transaction_count'],
+      filters: [],
+      orderBy: { measure: 'transaction_value', direction: 'desc' },
+      limit: 5,
+    },
+  },
+  monthly_rejection_rate: {
+    id: 'monthly_rejection_rate',
+    label: 'Monthly rejection rate',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['month'],
+      measures: ['rejection_rate', 'rejected_count'],
+      filters: [],
+      orderBy: { dimension: 'month', direction: 'asc' },
+    },
+  },
+  overall_rejection_rate: {
+    id: 'overall_rejection_rate',
+    label: 'Overall rejection rate',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['rejection_rate', 'rejected_count', 'application_count'],
+      filters: [],
+    },
+  },
+  onboarding_by_segment: {
+    id: 'onboarding_by_segment',
+    label: 'Onboarding applications by customer segment',
+    spec: {
+      dataset: 'onboarding',
+      dimensions: ['segment'],
+      measures: ['application_count'],
+      filters: [],
+      orderBy: { measure: 'application_count', direction: 'desc' },
+    },
+  },
 };
 
 export function getTemplate(id: string): QueryTemplate | undefined {

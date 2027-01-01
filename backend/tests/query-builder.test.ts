@@ -45,6 +45,30 @@ describe('query builder allow-list', () => {
     ).toThrow(QuerySecurityError);
   });
 
+  it('compiles quarter and year grains with bound parameters only', () => {
+    const compiled = compileQuery({
+      dataset: 'transactions',
+      dimensions: ['quarter'],
+      measures: ['transaction_value'],
+      filters: [{ field: 'date', op: 'gte', value: '2025-01-01' }],
+      orderBy: { dimension: 'quarter', direction: 'asc' },
+    });
+    expect(compiled.sql).toContain("|| '-Q' ||");
+    expect(compiled.sql).not.toContain('2025-01-01');
+    expect(compiled.params).toEqual(['2025-01-01']);
+  });
+
+  it('rejects a branch name outside the allow-list', () => {
+    expect(() =>
+      compileQuery({
+        dataset: 'onboarding',
+        dimensions: ['branch'],
+        measures: ['application_count'],
+        filters: [{ field: 'branch', op: 'eq', value: 'Unknown Branch' }],
+      }),
+    ).toThrow(QuerySecurityError);
+  });
+
   it('parameterizes branch filters instead of interpolating names', () => {
     const compiled = compileQuery({
       dataset: 'onboarding',

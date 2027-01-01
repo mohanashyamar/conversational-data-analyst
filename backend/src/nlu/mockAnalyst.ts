@@ -1,7 +1,8 @@
-import type { QueryFilter, QuerySpec } from '@cda/shared';
+import type { QueryFilter, QuerySpec, TimeGrain } from '@cda/shared';
 import { QUERY_TEMPLATES } from '../query/catalog.js';
-import { extractEntities, entityFilters, looksLikeSql, normalizeQuestion } from './extract.js';
-import { SUGGESTED_QUESTIONS } from './lexicon.js';
+import { entityFilters, extractEntities, looksLikeSql, normalizeQuestion } from './extract.js';
+import { expandSynonyms } from './lexicon.js';
+import { closestSuggestions } from './suggestions.js';
 import type { Analyst, AnalystContext, Interpretation } from './types.js';
 
 interface IntentRule {
@@ -22,6 +23,17 @@ const RULES: IntentRule[] = [
       if (hasAny(text, ['transaction', 'payment', 'spend', 'value', 'volume'])) score += 0.3;
       if (hasAny(text, ['top', 'highest', 'largest', 'leading', 'biggest'])) score += 0.3;
       if (hasAny(text, ['five', '5', 'ten', '10'])) score += 0.1;
+      if (hasAny(text, ['branch', 'branches'])) score -= 0.25;
+      return score;
+    },
+  },
+  {
+    templateId: 'top_branches_by_transaction_value',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['branch', 'branches'])) score += 0.4;
+      if (hasAny(text, ['transaction', 'value', 'volume', 'spend'])) score += 0.3;
+      if (hasAny(text, ['top', 'highest', 'largest'])) score += 0.25;
       return score;
     },
   },
@@ -31,7 +43,29 @@ const RULES: IntentRule[] = [
       let score = 0;
       if (hasAny(text, ['reject', 'decline', 'denial'])) score += 0.4;
       if (hasAny(text, ['branch', 'branches', 'location', 'office'])) score += 0.35;
-      if (hasAny(text, ['rate', 'ratio', 'percent', 'highest'])) score += 0.2;
+      if (hasAny(text, ['rate', 'ratio', 'percent', 'highest', 'vs total', 'versus total']))
+        score += 0.2;
+      return score;
+    },
+  },
+  {
+    templateId: 'rejection_rate_by_segment',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['reject', 'decline'])) score += 0.4;
+      if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.3;
+      if (hasAny(text, ['rate', 'ratio', 'percent', 'vs total'])) score += 0.2;
+      if (hasAny(text, ['branch'])) score -= 0.2;
+      return score;
+    },
+  },
+  {
+    templateId: 'monthly_rejection_rate',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['reject'])) score += 0.35;
+      if (hasAny(text, ['rate', 'ratio'])) score += 0.25;
+      if (hasAny(text, ['monthly', 'by month', 'trend', 'over time'])) score += 0.3;
       return score;
     },
   },
@@ -44,6 +78,33 @@ const RULES: IntentRule[] = [
       if (retail && sme) score += 0.55;
       if (hasAny(text, ['onboard', 'application', 'account opening'])) score += 0.25;
       if (hasAny(text, ['compare', 'versus', 'vs', 'volume'])) score += 0.2;
+      if (text.includes('compare segments') || text.includes('compare segment')) score += 0.15;
+      return score;
+    },
+  },
+  {
+    templateId: 'onboarding_by_segment',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['onboard', 'application'])) score += 0.3;
+      if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.3;
+      if (hasAny(text, ['compare', 'vs', 'breakdown', 'each segment', 'by segment'])) score += 0.2;
+      if (
+        hasAny(text, ['monthly', 'by month', 'trend', 'quarterly', 'yearly', 'reject', 'approval'])
+      )
+        score -= 0.3;
+      if (hasAny(text, ['retail']) && hasAny(text, ['sme'])) score -= 0.2;
+      return score;
+    },
+  },
+  {
+    templateId: 'overall_rejection_rate',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['reject'])) score += 0.4;
+      if (hasAny(text, ['rate', 'ratio', 'percent', 'vs total', 'versus total'])) score += 0.3;
+      if (hasAny(text, ['how many', 'overall', 'total'])) score += 0.15;
+      if (hasAny(text, ['branch', 'segment', 'monthly', 'by month', 'reason'])) score -= 0.35;
       return score;
     },
   },
@@ -53,7 +114,8 @@ const RULES: IntentRule[] = [
       let score = 0;
       if (hasAny(text, ['onboard', 'application', 'account opening'])) score += 0.35;
       if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.25;
-      if (hasAny(text, ['monthly', 'by month', 'over time', 'trend'])) score += 0.3;
+      if (hasAny(text, ['monthly', 'by month', 'over time', 'trend', 'quarterly', 'yearly']))
+        score += 0.3;
       if (text.includes('segment')) score += 0.1;
       return score;
     },
@@ -65,6 +127,35 @@ const RULES: IntentRule[] = [
       if (hasAny(text, ['approval', 'approve', 'acceptance'])) score += 0.4;
       if (hasAny(text, ['rate', 'ratio', 'percent'])) score += 0.2;
       if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.25;
+      if (hasAny(text, ['branch'])) score -= 0.2;
+      return score;
+    },
+  },
+  {
+    templateId: 'approval_rate_by_branch',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['approval', 'approve', 'acceptance'])) score += 0.4;
+      if (hasAny(text, ['rate', 'ratio', 'percent'])) score += 0.2;
+      if (hasAny(text, ['branch', 'branches'])) score += 0.3;
+      return score;
+    },
+  },
+  {
+    templateId: 'quarterly_transaction_volume',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['transaction', 'payment', 'spend'])) score += 0.4;
+      if (hasAny(text, ['quarterly', 'by quarter', 'per quarter'])) score += 0.45;
+      return score;
+    },
+  },
+  {
+    templateId: 'yearly_onboarding_volume',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['onboard', 'application'])) score += 0.35;
+      if (hasAny(text, ['yearly', 'by year', 'annual', 'per year'])) score += 0.45;
       return score;
     },
   },
@@ -74,7 +165,17 @@ const RULES: IntentRule[] = [
       let score = 0;
       if (hasAny(text, ['transaction', 'payment', 'spend'])) score += 0.4;
       if (hasAny(text, ['monthly', 'by month', 'over time', 'trend', 'volume'])) score += 0.35;
-      if (hasAny(text, ['customer', 'top'])) score -= 0.3;
+      if (hasAny(text, ['customer', 'top', 'quarterly', 'average', 'avg', 'branch'])) score -= 0.3;
+      return score;
+    },
+  },
+  {
+    templateId: 'avg_transaction_by_segment',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['average', 'avg', 'mean'])) score += 0.45;
+      if (hasAny(text, ['transaction', 'payment', 'spend'])) score += 0.3;
+      if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.2;
       return score;
     },
   },
@@ -85,7 +186,17 @@ const RULES: IntentRule[] = [
       if (hasAny(text, ['customer', 'client'])) score += 0.35;
       if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.3;
       if (hasAny(text, ['how many', 'count', 'number of'])) score += 0.25;
-      if (hasAny(text, ['transaction', 'onboard', 'application'])) score -= 0.25;
+      if (hasAny(text, ['transaction', 'onboard', 'application', 'status'])) score -= 0.25;
+      return score;
+    },
+  },
+  {
+    templateId: 'customers_by_status',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['customer', 'client'])) score += 0.35;
+      if (hasAny(text, ['status', 'active', 'dormant', 'closed'])) score += 0.4;
+      if (hasAny(text, ['how many', 'count', 'breakdown'])) score += 0.15;
       return score;
     },
   },
@@ -105,7 +216,7 @@ const RULES: IntentRule[] = [
       let score = 0;
       if (hasAny(text, ['onboard', 'application'])) score += 0.35;
       if (hasAny(text, ['branch', 'branches'])) score += 0.35;
-      if (hasAny(text, ['reject', 'pending', 'monthly'])) score -= 0.2;
+      if (hasAny(text, ['reject', 'pending', 'monthly', 'approval'])) score -= 0.2;
       return score;
     },
   },
@@ -116,6 +227,17 @@ const RULES: IntentRule[] = [
       if (hasAny(text, ['transaction', 'payment', 'spend'])) score += 0.35;
       if (hasAny(text, ['segment', 'retail', 'sme', 'corporate'])) score += 0.35;
       if (hasAny(text, ['value', 'volume', 'amount'])) score += 0.15;
+      if (hasAny(text, ['average', 'avg'])) score -= 0.3;
+      return score;
+    },
+  },
+  {
+    templateId: 'transaction_value_by_city',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['transaction', 'payment', 'spend', 'value'])) score += 0.35;
+      if (hasAny(text, ['city', 'cities', 'mumbai', 'delhi', 'bengaluru', 'bangalore']))
+        score += 0.35;
       return score;
     },
   },
@@ -125,6 +247,16 @@ const RULES: IntentRule[] = [
       let score = 0;
       if (hasAny(text, ['reason', 'why'])) score += 0.4;
       if (hasAny(text, ['reject', 'decline'])) score += 0.4;
+      return score;
+    },
+  },
+  {
+    templateId: 'applications_by_status',
+    score: (text) => {
+      let score = 0;
+      if (hasAny(text, ['application', 'onboard'])) score += 0.3;
+      if (hasAny(text, ['status', 'approved', 'rejected', 'pending', 'breakdown'])) score += 0.35;
+      if (hasAny(text, ['rate'])) score -= 0.25;
       return score;
     },
   },
@@ -175,17 +307,33 @@ function mergeFilters(base: QueryFilter[], extra: QueryFilter[]): QueryFilter[] 
   return [...base.filter((filter) => !fields.has(filter.field)), ...extra];
 }
 
+function applyTimeGrain(spec: QuerySpec, grain: TimeGrain | null): void {
+  if (!grain || spec.dataset === 'branches') return;
+  const withoutTime = spec.dimensions.filter(
+    (dimension) => dimension !== 'month' && dimension !== 'quarter' && dimension !== 'year',
+  );
+  if (withoutTime.length < 3) {
+    spec.dimensions = [grain, ...withoutTime];
+  }
+}
+
 function applyEntities(templateId: string, spec: QuerySpec, question: string): QuerySpec {
   const entities = extractEntities(question);
   const dataset =
-    spec.dataset === 'branches'
-      ? 'customers'
-      : spec.dataset === 'onboarding' ||
-          spec.dataset === 'transactions' ||
-          spec.dataset === 'customers'
-        ? spec.dataset
-        : 'onboarding';
-  const extra = entityFilters(entities, dataset);
+    spec.dataset === 'onboarding' || spec.dataset === 'transactions' || spec.dataset === 'customers'
+      ? spec.dataset
+      : 'customers';
+  const includeStatus =
+    !entities.wantsRate &&
+    (templateId === 'applications_by_status' ||
+      templateId === 'customers_by_status' ||
+      entities.statuses.length === 1);
+  const extra = entityFilters(entities, dataset, {
+    includeStatus:
+      includeStatus &&
+      templateId !== 'applications_by_status' &&
+      templateId !== 'customers_by_status',
+  });
   const next: QuerySpec = {
     ...spec,
     filters: mergeFilters(spec.filters, extra),
@@ -193,14 +341,18 @@ function applyEntities(templateId: string, spec: QuerySpec, question: string): Q
     measures: [...spec.measures],
   };
 
-  if (templateId === 'top_customers_by_transaction_value' && entities.topN) {
+  if (
+    (templateId === 'top_customers_by_transaction_value' ||
+      templateId === 'top_branches_by_transaction_value') &&
+    entities.topN
+  ) {
     next.limit = entities.topN;
   }
 
-  if (entities.wantsMonthly && !next.dimensions.includes('month') && next.dataset !== 'branches') {
-    if (next.dimensions.length < 3) {
-      next.dimensions = ['month', ...next.dimensions];
-    }
+  if (entities.timeGrain) {
+    applyTimeGrain(next, entities.timeGrain);
+  } else if (entities.wantsMonthly) {
+    applyTimeGrain(next, 'month');
   }
 
   return next;
@@ -217,11 +369,11 @@ export class MockAnalyst implements Analyst {
         templateId: null,
         spec: null,
         rationale: 'The question looks like raw SQL. Only natural-language questions are accepted.',
-        suggestions: SUGGESTED_QUESTIONS,
+        suggestions: closestSuggestions(question),
       };
     }
 
-    const text = normalizeQuestion(question);
+    const text = expandSynonyms(normalizeQuestion(question));
     if (text.length < 4) {
       return {
         kind: 'unsupported',
@@ -229,7 +381,7 @@ export class MockAnalyst implements Analyst {
         templateId: null,
         spec: null,
         rationale: 'The question is too short to interpret.',
-        suggestions: SUGGESTED_QUESTIONS,
+        suggestions: closestSuggestions(question),
       };
     }
 
@@ -238,14 +390,14 @@ export class MockAnalyst implements Analyst {
     );
     const best = ranked[0];
     if (!best || best.score < 0.55) {
+      const suggestions = closestSuggestions(text);
       return {
         kind: 'unsupported',
         confidence: best?.score ?? 0,
         templateId: null,
         spec: null,
-        rationale:
-          'I could not map that question to a supported banking analysis with enough confidence.',
-        suggestions: SUGGESTED_QUESTIONS,
+        rationale: `I could not map that question with enough confidence. Closest supported analysis: ${suggestions[0] ?? 'see the suggestions'}.`,
+        suggestions,
       };
     }
 
@@ -257,7 +409,7 @@ export class MockAnalyst implements Analyst {
         templateId: null,
         spec: null,
         rationale: 'The matched analysis template is unavailable.',
-        suggestions: SUGGESTED_QUESTIONS,
+        suggestions: closestSuggestions(question),
       };
     }
 

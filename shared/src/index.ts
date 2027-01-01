@@ -198,4 +198,14 @@ export const EXAMPLE_QUESTIONS: SuggestionItem[] = [
     question: 'Which branches have the most pending applications?',
     category: 'Onboarding',
   },
+  {
+    id: 'quarterly-txn',
+    question: 'Show quarterly transaction volume.',
+    category: 'Transactions',
+  },
+  {
+    id: 'avg-txn-segment',
+    question: 'What is the average transaction value by segment?',
+    category: 'Transactions',
+  },
 ];

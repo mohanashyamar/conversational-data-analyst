@@ -1,4 +1,4 @@
-import type { CustomerSegment, QueryFilter } from '@cda/shared';
+import type { CustomerSegment, QueryFilter, TimeGrain } from '@cda/shared';
 import { BRANCH_CATALOG, CITY_CATALOG, SEGMENT_ALIASES } from './lexicon.js';
 
 export interface ExtractedEntities {
@@ -10,6 +10,7 @@ export interface ExtractedEntities {
   topN: number | null;
   dateFrom: string | null;
   dateTo: string | null;
+  timeGrain: TimeGrain | null;
   wantsMonthly: boolean;
   wantsRate: boolean;
   wantsCompare: boolean;
@@ -41,6 +42,19 @@ const MONTHS: Record<string, string> = {
   dec: '12',
 };
 
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
 export function normalizeQuestion(question: string): string {
   return question
     .toLowerCase()
@@ -60,20 +74,98 @@ export function looksLikeSql(question: string): boolean {
 
 function extractTopN(text: string): number | null {
   const digit =
-    text.match(/\btop\s+(\d{1,2})\b/) ?? text.match(/\b(\d{1,2})\s+(customers|branches)\b/);
+    text.match(/\btop\s+(\d{1,2})\b/) ??
+    text.match(/\b(?:first|leading|best|biggest|largest)\s+(\d{1,2})\b/) ??
+    text.match(/\b(\d{1,2})\s+(customers|clients|branches|accounts)\b/);
   if (digit?.[1]) {
     const value = Number.parseInt(digit[1], 10);
     return value >= 1 && value <= 20 ? value : null;
   }
-  if (/\btop five\b|\bfive customers\b|\btop 5\b/.test(text)) return 5;
-  if (/\btop ten\b|\bten customers\b|\btop 10\b/.test(text)) return 10;
-  if (/\btop three\b|\bthree customers\b/.test(text)) return 3;
+  for (const [word, value] of Object.entries(NUMBER_WORDS)) {
+    if (
+      new RegExp(`\\btop ${word}\\b`).test(text) ||
+      new RegExp(`\\b${word} (customers|clients|branches)\\b`).test(text)
+    ) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function quarterRange(year: string, quarter: number): { dateFrom: string; dateTo: string } {
+  const startMonth = (quarter - 1) * 3 + 1;
+  const endMonth = startMonth + 2;
+  const lastDay = new Date(Date.UTC(Number(year), endMonth, 0)).getUTCDate();
+  return {
+    dateFrom: `${year}-${String(startMonth).padStart(2, '0')}-01`,
+    dateTo: `${year}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function monthNumber(token: string): string | null {
+  return MONTHS[token] ?? null;
+}
+
+function lastDayOfMonth(year: string, month: string): string {
+  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function parseLooseDate(fragment: string, endOfPeriod: boolean): string | null {
+  const iso = fragment.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (iso?.[1]) return iso[1];
+
+  const yearMatch = fragment.match(/\b(2025|2026)\b/);
+  const year = yearMatch?.[1] ?? null;
+  if (!year) return null;
+
+  const quarterMatch = fragment.match(/\bq([1-4])\b/) ?? fragment.match(/\bquarter\s*([1-4])\b/);
+  if (quarterMatch?.[1]) {
+    const range = quarterRange(year, Number(quarterMatch[1]));
+    return endOfPeriod ? range.dateTo : range.dateFrom;
+  }
+
+  for (const name of Object.keys(MONTHS)) {
+    if (new RegExp(`\\b${name}\\b`).test(fragment)) {
+      const month = monthNumber(name);
+      if (!month) return null;
+      return endOfPeriod ? lastDayOfMonth(year, month) : `${year}-${month}-01`;
+    }
+  }
+
+  return endOfPeriod ? `${year}-12-31` : `${year}-01-01`;
+}
+
+function extractDateRange(text: string): { dateFrom: string | null; dateTo: string | null } | null {
+  const isoRange = text.match(
+    /\b(20\d{2}-\d{2}-\d{2})\b\s*(?:to|until|through|-)\s*\b(20\d{2}-\d{2}-\d{2})\b/,
+  );
+  if (isoRange?.[1] && isoRange[2]) {
+    return { dateFrom: isoRange[1], dateTo: isoRange[2] };
+  }
+
+  const loose = text.match(/\b(?:from|between)\s+(.+?)\s+(?:to|and|until|through)\s+(.+)$/);
+  if (loose?.[1] && loose[2]) {
+    const dateFrom = parseLooseDate(loose[1], false);
+    const dateTo = parseLooseDate(loose[2], true);
+    if (dateFrom && dateTo) {
+      return { dateFrom, dateTo };
+    }
+  }
   return null;
 }
 
 function extractDates(text: string): { dateFrom: string | null; dateTo: string | null } {
+  const ranged = extractDateRange(text);
+  if (ranged) return ranged;
+
   const yearMatch = text.match(/\b(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;
+  const quarterMatch = text.match(/\bq([1-4])\b/) ?? text.match(/\bquarter\s*([1-4])\b/);
+  if (year && quarterMatch?.[1]) {
+    return quarterRange(year, Number(quarterMatch[1]));
+  }
+
   let month: string | null = null;
   for (const [name, num] of Object.entries(MONTHS)) {
     if (new RegExp(`\\b${name}\\b`).test(text)) {
@@ -83,11 +175,16 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   }
 
   if (year && month) {
-    const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
     return {
       dateFrom: `${year}-${month}-01`,
-      dateTo: `${year}-${month}-${String(lastDay).padStart(2, '0')}`,
+      dateTo: lastDayOfMonth(year, month),
     };
+  }
+  if (year && /\b(first half|h1)\b/.test(text)) {
+    return { dateFrom: `${year}-01-01`, dateTo: `${year}-06-30` };
+  }
+  if (year && /\b(second half|h2)\b/.test(text)) {
+    return { dateFrom: `${year}-07-01`, dateTo: `${year}-12-31` };
   }
   if (year) {
     return { dateFrom: `${year}-01-01`, dateTo: `${year}-12-31` };
@@ -98,7 +195,27 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   if (/\bthis year\b|\bcurrent year\b/.test(text)) {
     return { dateFrom: '2026-01-01', dateTo: '2026-12-31' };
   }
+  if (/\blast quarter\b|\bprevious quarter\b/.test(text)) {
+    return { dateFrom: '2026-10-01', dateTo: '2026-12-31' };
+  }
   return { dateFrom: null, dateTo: null };
+}
+
+function extractTimeGrain(text: string): TimeGrain | null {
+  if (/\bquarterly\b|\bby quarter\b|\bper quarter\b|\bquarter by quarter\b/.test(text)) {
+    return 'quarter';
+  }
+  if (/\byearly\b|\bannually\b|\bby year\b|\bper year\b|\byear by year\b/.test(text)) {
+    return 'year';
+  }
+  if (
+    /\bmonthly\b|\bby month\b|\bover time\b|\btrend\b|\bper month\b|\bmonth by month\b|\bmonthwise\b/.test(
+      text,
+    )
+  ) {
+    return 'month';
+  }
+  return null;
 }
 
 export function extractEntities(question: string): ExtractedEntities {
@@ -117,20 +234,34 @@ export function extractEntities(question: string): ExtractedEntities {
     }
   }
 
-  const cities = CITY_CATALOG.filter((city) => text.includes(city.toLowerCase()));
+  const cities = CITY_CATALOG.filter(
+    (city) =>
+      text.includes(city.toLowerCase()) || (city === 'Bengaluru' && text.includes('bangalore')),
+  );
 
   const statuses: string[] = [];
-  if (/\bapproved?\b|\bapproval\b/.test(text)) statuses.push('approved');
-  if (/\breject/.test(text)) statuses.push('rejected');
+  if (
+    /\bapproved\b|\bapprovals\b/.test(text) &&
+    !/\bapproval rate\b|\bacceptance rate\b/.test(text)
+  ) {
+    statuses.push('approved');
+  }
+  if (/\brejected\b|\bdeclined\b|\bturned down\b/.test(text) && !/\brejection rate\b/.test(text)) {
+    statuses.push('rejected');
+  }
   if (/\bpending\b|\bin review\b|\bawaiting\b/.test(text)) statuses.push('pending');
+  if (/\bdormant\b/.test(text)) statuses.push('Dormant');
+  if (/\bclosed accounts?\b|\bclosed customers?\b/.test(text)) statuses.push('Closed');
+  if (/\bactive customers?\b|\bactive accounts?\b/.test(text)) statuses.push('Active');
 
   const channels: string[] = [];
   if (/\bmobile\b/.test(text)) channels.push('mobile');
-  if (/\bonline\b|\binternet\b/.test(text)) channels.push('online');
+  if (/\bonline\b|\binternet\b|\bweb\b/.test(text)) channels.push('online');
   if (/\batm\b/.test(text)) channels.push('atm');
   if (/\bbranch channel\b|\bin[- ]branch\b/.test(text)) channels.push('branch');
 
   const dates = extractDates(text);
+  const timeGrain = extractTimeGrain(text);
 
   return {
     segments: [...segments],
@@ -141,18 +272,19 @@ export function extractEntities(question: string): ExtractedEntities {
     topN: extractTopN(text),
     dateFrom: dates.dateFrom,
     dateTo: dates.dateTo,
-    wantsMonthly:
-      /\bmonthly\b|\bby month\b|\bover time\b|\btrend\b|\bper month\b|\bmonth by month\b/.test(
-        text,
-      ),
-    wantsRate: /\brate\b|\bratio\b|\bpercent/.test(text),
-    wantsCompare: /\bcompare\b|\bversus\b|\bvs\b|\bdifference\b/.test(text),
+    timeGrain,
+    wantsMonthly: timeGrain === 'month',
+    wantsRate:
+      /\brate\b|\bratio\b|\bpercent/.test(text) ||
+      /\brejected vs\b|\brejected versus\b|\bvs total\b|\bversus total\b/.test(text),
+    wantsCompare: /\bcompare\b|\bversus\b|\bvs\b|\bdifference\b|\bagainst\b/.test(text),
   };
 }
 
 export function entityFilters(
   entities: ExtractedEntities,
   dataset: 'onboarding' | 'transactions' | 'customers',
+  options: { includeStatus?: boolean } = {},
 ): QueryFilter[] {
   const filters: QueryFilter[] = [];
   if (entities.segments.length === 1 && entities.segments[0]) {
@@ -170,12 +302,25 @@ export function entityFilters(
   } else if (entities.cities.length > 1) {
     filters.push({ field: 'city', op: 'in', value: entities.cities });
   }
-  if (dataset !== 'customers' && entities.channels.length > 0 && dataset === 'transactions') {
+  if (dataset === 'transactions' && entities.channels.length > 0) {
     filters.push({
       field: 'channel',
       op: entities.channels.length === 1 ? 'eq' : 'in',
       value: entities.channels.length === 1 ? (entities.channels[0] ?? '') : entities.channels,
     });
+  }
+  if (options.includeStatus && entities.statuses.length > 0) {
+    const allowed =
+      dataset === 'customers'
+        ? entities.statuses.filter((status) => ['Active', 'Dormant', 'Closed'].includes(status))
+        : entities.statuses.filter((status) =>
+            ['approved', 'rejected', 'pending'].includes(status),
+          );
+    if (allowed.length === 1 && allowed[0]) {
+      filters.push({ field: 'status', op: 'eq', value: allowed[0] });
+    } else if (allowed.length > 1) {
+      filters.push({ field: 'status', op: 'in', value: allowed });
+    }
   }
   if (entities.dateFrom) {
     filters.push({ field: 'date', op: 'gte', value: entities.dateFrom });

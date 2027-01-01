@@ -76,6 +76,22 @@ describe('API', () => {
     expect(response.body.data.explanation.rowCount).toBe(0);
   });
 
+  it('answers synonym phrasing for top customers', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: 'Who are the biggest clients by spend?' });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.table.rows.length).toBeGreaterThan(0);
+  });
+
+  it('answers quarterly transaction volume with a line chart', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: 'Show quarterly transaction volume.' });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.chart.kind).toBe('line');
+  });
+
   it('handles unsupported questions with suggestions', async () => {
     const response = await request(app)
       .post('/api/ask')

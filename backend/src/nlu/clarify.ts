@@ -86,7 +86,26 @@ export function metaGuidance(question: string): string | null {
 }
 
 export function templateQuestion(templateId: string): string {
-  return TEMPLATE_QUESTIONS[templateId] ?? `${QUERY_TEMPLATES[templateId]?.label ?? templateId}?`;
+  if (TEMPLATE_QUESTIONS[templateId]) return TEMPLATE_QUESTIONS[templateId];
+  if (QUERY_TEMPLATES[templateId]?.label) return `${QUERY_TEMPLATES[templateId]?.label}?`;
+  return 'Show the same analysis with one change.';
+}
+
+export function looksLikeInternalIdentifier(value: string): boolean {
+  return (
+    /[_:]/.test(value) ||
+    /\b(constraint_plan|debit_value|onboarding:|transactions:|customers:)\b/.test(value)
+  );
+}
+
+export function humanizeFollowUps(question: string, spec: QuerySpec, suggestions: string[]): string[] {
+  const cleaned = suggestions
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0 && !looksLikeInternalIdentifier(item));
+  if (cleaned.length > 0) return cleaned.slice(0, 3);
+  return buildFollowUps(question, 'monthly_transaction_volume', spec).filter(
+    (item) => !looksLikeInternalIdentifier(item),
+  );
 }
 
 export function candidateFor(templateId: string): ClarificationCandidate {
@@ -311,7 +330,13 @@ export function buildAssumptions(
 export function buildFollowUps(question: string, templateId: string, spec: QuerySpec): string[] {
   const entities = extractEntities(question);
   const followUps: string[] = [];
-  const base = templateQuestion(templateId).replace(/[.?]+$/, '');
+  const base = looksLikeInternalIdentifier(templateId)
+    ? spec.dataset === 'transactions'
+      ? 'Show transaction value'
+      : spec.dataset === 'customers'
+        ? 'How many customers are there'
+        : 'Show onboarding applications'
+    : templateQuestion(templateId).replace(/[.?]+$/, '');
 
   if (spec.dimensions.includes('branch') && !/\bsegment/.test(question.toLowerCase())) {
     if (templateId === 'rejection_rate_by_branch') {

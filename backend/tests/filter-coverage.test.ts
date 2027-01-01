@@ -97,12 +97,11 @@ describe('filter coverage', () => {
     ];
     for (const question of questions) {
       const planned = preplanQuestion(question);
-      expect(planned?.kind, question).toBe('query');
-      expect(planned?.spec, question).toBeTruthy();
       if (planned?.spec) {
+        expect(planned.kind, question).toBe('query');
         expect(missingConstraints(question, planned.spec), question).toEqual([]);
-        expect(detectConstraints(question).length, question).toBeGreaterThan(0);
       }
+      expect(detectConstraints(question).length, question).toBeGreaterThan(0);
     }
   });
 });

@@ -324,6 +324,12 @@ button {
   font-size: 0.78rem;
 }
 
+.interpreted-as {
+  margin: -4px 0 12px;
+  color: var(--ink);
+  font-size: 0.86rem;
+}
+
 .assumptions {
   margin: 0 0 12px;
   padding: 10px 12px;

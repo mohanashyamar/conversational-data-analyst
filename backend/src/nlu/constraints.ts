@@ -33,10 +33,14 @@ export function detectConstraints(question: string): DetectedConstraint[] {
   if (!rateQuestion) {
     for (const status of entities.statuses) found.push({ kind: 'status', value: status });
   }
-  if (/\b(north|south|east|west)\b/.test(text)) {
-    const region = text.match(/\b(north|south|east|west)\b/)?.[1];
-    if (region) found.push({ kind: 'region', value: region[0]!.toUpperCase() + region.slice(1) });
-  }
+  const regions = [
+    ...new Set(
+      [...text.matchAll(/\b(north|south|east|west)\b/g)].map(
+        (match) => match[1]![0]!.toUpperCase() + match[1]!.slice(1),
+      ),
+    ),
+  ];
+  for (const region of regions) found.push({ kind: 'region', value: region });
   if (entities.dateFrom) found.push({ kind: 'dateFrom', value: entities.dateFrom });
   if (entities.dateTo) found.push({ kind: 'dateTo', value: entities.dateTo });
   for (const [pattern, reason] of REASONS) {
@@ -82,7 +86,15 @@ export function alignMeasureIntent(question: string, spec: QuerySpec): QuerySpec
   const text = expandSynonyms(normalizeQuestion(question));
   if (spec.dataset !== 'transactions' || spec.intent === 'list') return spec;
   const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
-  const valueIntent = /\bvalue\b|\bamount\b|\btotal\b|\bvolume\b|\bsum\b/.test(text);
+  const valueIntent = /\bvalue\b|\bamount\b|\btotal\b|\bvolume\b|\bsum\b|\bmoney\b/.test(text);
+  const asksTransactionCount = /\bhow many\b(?:\s+\w+){0,3}\s+transactions?\b/.test(text);
+  const distinctCustomers =
+    !asksTransactionCount &&
+    (/\b(different|distinct|unique)\b.*\bcustomers?\b/.test(text) ||
+      /\bhow many\b(?:\s+\w+){0,6}\s+customers?\b/.test(text));
+  if (distinctCustomers) {
+    return { ...spec, measures: ['customer_count'] };
+  }
   if (
     /\baverage\b|\bavg\b|\bsize\b/.test(text) &&
     !countIntent &&
@@ -159,7 +171,10 @@ export function missingConstraints(question: string, spec: QuerySpec): DetectedC
       );
     }
     if (constraint.kind === 'region')
-      return !filterValues(spec, 'region').includes(constraint.value);
+      return (
+        !filterValues(spec, 'region').includes(constraint.value) &&
+        !spec.dimensions.includes('region')
+      );
     if (constraint.kind === 'dateFrom') return !coversDate(spec, constraint.value, 'from');
     if (constraint.kind === 'dateTo') return !coversDate(spec, constraint.value, 'to');
     if (constraint.kind === 'rejection_reason') {
@@ -261,11 +276,24 @@ export function applyDetectedConstraints(question: string, spec: QuerySpec): Que
       constraint.kind === 'rejection_reason' ||
       constraint.kind === 'txn_type'
     ) {
-      next.filters.push({
-        field: constraint.kind,
-        op: 'eq',
-        value: constraint.value,
-      });
+      const existing = next.filters.find(
+        (filter) => filter.field === constraint.kind && (filter.op === 'eq' || filter.op === 'in'),
+      );
+      if (existing) {
+        const values = Array.isArray(existing.value)
+          ? existing.value.map(String)
+          : [String(existing.value)];
+        if (!values.includes(constraint.value)) {
+          existing.op = 'in';
+          existing.value = [...values, constraint.value];
+        }
+      } else {
+        next.filters.push({
+          field: constraint.kind,
+          op: 'eq',
+          value: constraint.value,
+        });
+      }
     }
   }
   return next;

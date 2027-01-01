@@ -17,6 +17,7 @@ export interface Interpretation {
   assumptions?: string[];
   candidates?: ClarificationCandidate[];
   followUps?: string[];
+  sql?: string;
   provider?: AiProviderId;
   providerLabel?: string;
 }
@@ -33,6 +34,11 @@ export interface Analyst {
     context: AnalystContext,
     history?: ConversationTurn[],
   ): Promise<Interpretation>;
+  review?(
+    question: string,
+    plan: string,
+    rows: Array<Record<string, string | number | null>>,
+  ): Promise<Interpretation | null>;
 }
 
 export class AnalystProviderError extends Error {

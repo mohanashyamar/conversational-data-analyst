@@ -56,24 +56,11 @@ export class RotatingAnalyst implements Analyst {
         return { ...result, providerLabel: model.label };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'provider failed';
-        if (/429|503|rate|unavailable|high demand/i.test(message) && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 400));
-          try {
-            const retried = await analyst.interpret(question, context, history);
-            recordAttempt(model.provider, model.model, {
-              ok: true,
-              latencyMs: Date.now() - started,
-            });
-            return { ...retried, providerLabel: model.label };
-          } catch (retryError) {
-            failures.push(
-              `${model.label}: ${retryError instanceof Error ? retryError.message : message}`,
-            );
-          }
-        }
         failures.push(`${model.label}: ${message}`);
         const paymentRequired = /\b402\b/.test(message);
         const dailyCap = /429/.test(message) && /day|daily|rpd|quota/i.test(message);
+        const retryAfter = message.match(/retry-after=(\d+(?:\.\d+)?)/i);
+        const retryMs = retryAfter?.[1] ? Number(retryAfter[1]) * 1000 : 0;
         recordAttempt(model.provider, model.model, {
           ok: false,
           latencyMs: Date.now() - started,
@@ -83,7 +70,7 @@ export class RotatingAnalyst implements Analyst {
             : dailyCap
               ? 6 * 60 * 60 * 1000
               : /429|rate/i.test(message)
-                ? 30_000
+                ? Math.max(30_000, retryMs)
                 : 15_000,
         });
         logger.warn('ai_provider_rotate', {
@@ -105,6 +92,31 @@ export class RotatingAnalyst implements Analyst {
       provider: 'mock',
       providerLabel: 'Unavailable',
     };
+  }
+
+  async review(
+    question: string,
+    plan: string,
+    rows: Array<Record<string, string | number | null>>,
+  ): Promise<Interpretation | null> {
+    const model = selectModels(this.models, 1)[0];
+    if (!model) return null;
+    const analyst = new LlmAnalyst({
+      name: model.provider,
+      providerId: 'openai-compatible',
+      providerLabel: model.label,
+      apiKey: model.apiKey,
+      baseUrl: model.baseUrl,
+      model: model.model,
+      timeoutMs: ATTEMPT_TIMEOUT_MS,
+      fallback: null,
+      ...(model.extraHeaders ? { extraHeaders: model.extraHeaders } : {}),
+    });
+    try {
+      return await analyst.review(question, plan, rows);
+    } catch {
+      return null;
+    }
   }
 }
 

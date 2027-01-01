@@ -35,6 +35,8 @@ const dimensionSchema = z.enum([
   'channel',
   'city',
   'rejection_reason',
+  'region',
+  'weekday',
 ]);
 const measureSchema = z.enum([
   'application_count',

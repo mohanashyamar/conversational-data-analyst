@@ -75,7 +75,6 @@ export function applyFollowUp(question: string, history: ConversationTurn[]): Sp
         filters: previous.spec.filters.filter((filter) => filter.field !== 'status'),
         orderBy: { measure: 'rejected_count', direction: 'desc' },
         ...(previous.spec.dateField ? { dateField: previous.spec.dateField } : {}),
-        ...(previous.spec.limit ? { limit: previous.spec.limit } : {}),
       },
     };
   }
@@ -94,6 +93,53 @@ export function applyFollowUp(question: string, history: ConversationTurn[]): Sp
       confidence: 0.9,
       rationale: `Reused the previous analysis and filtered to ${segment}.`,
       spec,
+    };
+  }
+
+  const followUpChange =
+    /\b(now|instead|same|keep everything|change|changing|what about)\b/.test(text) &&
+    previous.spec.dataset === 'transactions';
+  if (followUpChange) {
+    const next: QuerySpec = {
+      ...spec,
+      dimensions: [...spec.dimensions],
+      measures: [...spec.measures],
+      filters: [...spec.filters],
+    };
+    if (/\baverage\b|\bavg\b/.test(text)) next.measures = ['avg_transaction_value'];
+    else if (/\bvalue\b|\bamount\b|\btotal\b/.test(text)) next.measures = ['transaction_value'];
+    if (/\bdebit/.test(text)) {
+      next.filters = [
+        ...next.filters.filter((filter) => filter.field !== 'txn_type'),
+        { field: 'txn_type', op: 'eq', value: 'debit' },
+      ];
+    }
+    if (/\btransfer/.test(text)) {
+      next.filters = [
+        ...next.filters.filter((filter) => filter.field !== 'txn_type'),
+        { field: 'txn_type', op: 'eq', value: 'transfer' },
+      ];
+    }
+    const entities = extractEntities(question);
+    if (entities.cities[0]) {
+      next.filters = [
+        ...next.filters.filter((filter) => filter.field !== 'city'),
+        { field: 'city', op: 'eq', value: entities.cities[0] },
+      ];
+    }
+    if (entities.dateFrom && entities.dateTo) {
+      next.filters = [
+        ...next.filters.filter((filter) => filter.field !== 'date'),
+        { field: 'date', op: 'gte', value: entities.dateFrom },
+        { field: 'date', op: 'lte', value: entities.dateTo },
+      ];
+    }
+    if (next.limit === 1) delete next.limit;
+    return {
+      templateId: 'followup_reuse',
+      confidence: 0.9,
+      rationale: 'Reused the previous analysis and applied only the requested change.',
+      spec: next,
     };
   }
 

@@ -60,11 +60,24 @@ export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
     'branch',
     'status',
     'city',
+    'region',
     'rejection_reason',
+    'weekday',
   ],
-  transactions: ['month', 'quarter', 'year', 'segment', 'branch', 'customer', 'channel', 'city'],
-  customers: ['segment', 'branch', 'status', 'city', 'month', 'quarter', 'year'],
-  branches: ['branch', 'city'],
+  transactions: [
+    'month',
+    'quarter',
+    'year',
+    'segment',
+    'branch',
+    'customer',
+    'channel',
+    'city',
+    'region',
+    'weekday',
+  ],
+  customers: ['segment', 'branch', 'status', 'city', 'region', 'month', 'quarter', 'year', 'weekday'],
+  branches: ['branch', 'city', 'region'],
 };
 
 export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {

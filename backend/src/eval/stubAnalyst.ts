@@ -477,7 +477,7 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'date', op: 'lte', value: '2025-12-31' },
     ],
   },
-  'wat was teh avrage size of SME debit transaktons throuogh brach channel in Hydrabad during 2026?':
+  'wat was teh avrage size of SME debit transaktons throuogh brach channel in Hyderabad during 2026?':
     {
       dataset: 'transactions',
       dimensions: [],
@@ -522,6 +522,148 @@ const SPECS: Record<string, QuerySpec> = {
         ],
       },
     },
+  'Between 10 February 2026 and 20 March 2026 inclusive, how many ATM transactions by Retail customers were at most 50,000 rupees in Ahmedabad or Pune?':
+    {
+      dataset: 'transactions',
+      dimensions: [],
+      measures: ['transaction_count'],
+      filters: [
+        { field: 'channel', op: 'eq', value: 'atm' },
+        { field: 'segment', op: 'eq', value: 'Retail' },
+        { field: 'amount', op: 'lte', value: 50000 },
+        { field: 'city', op: 'in', value: ['Ahmedabad', 'Pune'] },
+        { field: 'date', op: 'gte', value: '2026-02-10' },
+        { field: 'date', op: 'lte', value: '2026-03-20' },
+      ],
+    },
+  'What fraction of applications submitted at Chennai T Nagar in 2026 is still waiting for a decision?':
+    {
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['application_count'],
+      filters: [
+        { field: 'status', op: 'eq', value: 'pending' },
+        { field: 'branch', op: 'eq', value: 'Chennai T Nagar' },
+        { field: 'date', op: 'gte', value: '2026-01-01' },
+        { field: 'date', op: 'lte', value: '2026-12-31' },
+      ],
+      shareOf: {
+        filters: [
+          { field: 'branch', op: 'eq', value: 'Chennai T Nagar' },
+          { field: 'date', op: 'gte', value: '2026-01-01' },
+          { field: 'date', op: 'lte', value: '2026-12-31' },
+        ],
+      },
+    },
+  'Which three reasons accounted for the most rejected Retail applications in the South region, based on decisions made across 2025 and 2026?':
+    {
+      dataset: 'onboarding',
+      dimensions: ['rejection_reason'],
+      measures: ['rejected_count'],
+      filters: [
+        { field: 'segment', op: 'eq', value: 'Retail' },
+        { field: 'region', op: 'eq', value: 'South' },
+        { field: 'date', op: 'gte', value: '2025-01-01' },
+        { field: 'date', op: 'lte', value: '2026-12-31' },
+      ],
+      dateField: 'decided',
+      orderBy: { measure: 'rejected_count', direction: 'desc' },
+      limit: 3,
+    },
+  'How much money moved through branch-channel transfers in Bengaluru in May 2025?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'branch' },
+      { field: 'txn_type', op: 'eq', value: 'transfer' },
+      { field: 'city', op: 'eq', value: 'Bengaluru' },
+      { field: 'date', op: 'gte', value: '2025-05-01' },
+      { field: 'date', op: 'lte', value: '2025-05-31' },
+    ],
+  },
+  'Kolkata mein kitne customers aise hain jo abhi dormant hain aur 2026 mein join kiye the?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'city', op: 'eq', value: 'Kolkata' },
+      { field: 'status', op: 'eq', value: 'Dormant' },
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+  'Chennai T Nagar-ல 2025-ம் வருஷம் எத்தனை Retail customers சேர்ந்தாங்க?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Chennai T Nagar' },
+      { field: 'segment', op: 'eq', value: 'Retail' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'shw me teh nuber of custmers with clsed status in teh East reigon': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'status', op: 'eq', value: 'Closed' },
+      { field: 'region', op: 'eq', value: 'East' },
+    ],
+  },
+  'On which weekday were the most online transactions made by Retail customers in Delhi during 2026?':
+    {
+      dataset: 'transactions',
+      dimensions: ['weekday'],
+      measures: ['transaction_count'],
+      filters: [
+        { field: 'channel', op: 'eq', value: 'online' },
+        { field: 'segment', op: 'eq', value: 'Retail' },
+        { field: 'city', op: 'eq', value: 'Delhi' },
+        { field: 'date', op: 'gte', value: '2026-01-01' },
+        { field: 'date', op: 'lte', value: '2026-12-31' },
+      ],
+      orderBy: { measure: 'transaction_count', direction: 'desc' },
+      limit: 1,
+    },
+  'For customers who joined in 2025, compare the number still active in the North region with the number still active in the East region.':
+    {
+      dataset: 'customers',
+      dimensions: ['region'],
+      measures: ['customer_count'],
+      filters: [
+        { field: 'status', op: 'eq', value: 'Active' },
+        { field: 'region', op: 'in', value: ['North', 'East'] },
+        { field: 'date', op: 'gte', value: '2025-01-01' },
+        { field: 'date', op: 'lte', value: '2025-12-31' },
+      ],
+    },
+  'In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'segment', op: 'eq', value: 'Retail' },
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'branch', op: 'eq', value: 'Pune FC Road' },
+      { field: 'date', op: 'gte', value: '2025-04-01' },
+      { field: 'date', op: 'lte', value: '2025-06-30' },
+    ],
+  },
+  'How many customers are there in Mumbai?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Mumbai' }],
+  },
+  'How many customers are booked in Bengaluru?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [{ field: 'city', op: 'eq', value: 'Bengaluru' }],
+  },
   'SME rejections for address mismatch in the South region last quarter': {
     dataset: 'onboarding',
     dimensions: [],
@@ -538,6 +680,12 @@ const SPECS: Record<string, QuerySpec> = {
 };
 
 export function stubInterpretation(question: string): Interpretation {
+  if (/approved and rejected/i.test(question)) {
+    return clarify('An application cannot be both approved and rejected. Which count do you want?', [
+      'How many applications were approved in 2026?',
+      'How many applications were rejected in 2026?',
+    ]);
+  }
   if (/lowest/i.test(question) && /highest/i.test(question)) {
     return clarify(
       'Do you want the branches with the lowest rejection rate or the highest rejection rate?',

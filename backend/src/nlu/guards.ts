@@ -108,12 +108,25 @@ function knownPlaceTokens(): Set<string> {
   return tokens;
 }
 
+function looksLikePlaceToken(original: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const capitalized = new RegExp(`\\b${escaped}\\b`, 'i');
+  const match = original.match(capitalized);
+  if (!match?.[0]) return false;
+  return /^[A-Z]/.test(match[0]);
+}
+
 export function findUnknownPlace(question: string): string | null {
   const text = normalizeQuestion(question);
   const known = knownPlaceTokens();
 
   const namedBranch = text.match(/\b([a-z][a-z0-9-]{2,})\s+(?:branch|office|location)\b/);
-  if (namedBranch?.[1] && !known.has(namedBranch[1]) && !PLACE_STOP.has(namedBranch[1])) {
+  if (
+    namedBranch?.[1] &&
+    !known.has(namedBranch[1]) &&
+    !PLACE_STOP.has(namedBranch[1]) &&
+    looksLikePlaceToken(question, namedBranch[1])
+  ) {
     return namedBranch[1];
   }
 
@@ -139,6 +152,31 @@ export function findUnknownPlace(question: string): string | null {
     'day',
     'months',
     'month',
+    'through',
+    'across',
+    'between',
+    'during',
+    'via',
+    'using',
+    'channel',
+    'channels',
+    'transfer',
+    'transfers',
+    'debit',
+    'debits',
+    'credit',
+    'credits',
+    'money',
+    'moved',
+    'inclusive',
+    'weekday',
+    'weekdays',
+    'region',
+    'regions',
+    'north',
+    'south',
+    'east',
+    'west',
   ]);
 
   for (const match of text.matchAll(/\b(?:at|in)\s+([a-z0-9][a-z0-9\s-]{1,48})/g)) {
@@ -160,7 +198,9 @@ export function findUnknownPlace(question: string): string | null {
     if (placeTokens.some((token) => known.has(token))) continue;
     if (placeTokens.every((token) => token.length <= 2 || nonPlaces.has(token))) continue;
     if (placeTokens.length === 1 && (placeTokens[0]?.length ?? 0) >= 4) {
-      return placeTokens.join(' ');
+      const candidate = placeTokens[0] ?? '';
+      if (!looksLikePlaceToken(question, candidate)) continue;
+      return candidate;
     }
   }
 
@@ -229,7 +269,7 @@ export function questionGuardMessage(question: string): string | null {
 
   const unknownPlace = findUnknownPlace(question);
   if (unknownPlace) {
-    return `I do not have data for “${unknownPlace}”. Ask about one of the known branches or cities, or try a suggested question.`;
+    return `I do not have data for “${unknownPlace}”. Valid cities are Mumbai, Delhi, Bengaluru, Hyderabad, Chennai, Pune, Kolkata, Ahmedabad, and Jaipur.`;
   }
 
   const invalidTopN = findInvalidTopN(question);
@@ -239,7 +279,8 @@ export function questionGuardMessage(question: string): string | null {
 
   const unsupportedYear = findUnsupportedYear(question);
   if (unsupportedYear) {
-    return `This dataset covers 2025 and 2026 only (2025-01-01 through 2026-12-31). “${unsupportedYear}” is outside that range, so there is no data for that period.`;
+    const closest = Number(String(unsupportedYear).replace('-', '')) < 2025 ? '2025' : '2026';
+    return `This dataset covers 2025-01-01 to 2026-12-31. “${unsupportedYear}” is outside that range. The closest valid year is ${closest}.`;
   }
 
   return null;

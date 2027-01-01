@@ -297,4 +297,141 @@ export const STRICT_CASES: EvalCase[] = [
     sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.city = 'Hyderabad' AND a.segment = 'SME' AND a.status = 'rejected' AND a.rejection_reason = 'Insufficient documents' AND a.submitted_at >= '2025-01-01' AND a.submitted_at <= '2025-12-31'`,
     kind: 'answer',
   },
+  {
+    id: 'y1-atm-retail-cap',
+    question:
+      'Between 10 February 2026 and 20 March 2026 inclusive, how many ATM transactions by Retail customers were at most 50,000 rupees in Ahmedabad or Pune?',
+    sql: `SELECT COUNT(*) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'atm' AND c.segment = 'Retail' AND t.amount <= 50000 AND b.city IN ('Ahmedabad','Pune') AND t.occurred_at >= '2026-02-10' AND t.occurred_at <= '2026-03-20'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y2-chennai-pending-fraction',
+    question:
+      'What fraction of applications submitted at Chennai T Nagar in 2026 is still waiting for a decision?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.name = 'Chennai T Nagar' AND a.status = 'pending' AND a.submitted_at >= '2026-01-01' AND a.submitted_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y3-south-retail-reasons',
+    question:
+      'Which three reasons accounted for the most rejected Retail applications in the South region, based on decisions made across 2025 and 2026?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE a.segment = 'Retail' AND a.status = 'rejected' AND b.region = 'South' AND a.rejection_reason = 'Failed identity verification' AND a.decided_at >= '2025-01-01' AND a.decided_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y4-bengaluru-branch-transfers',
+    question: 'How much money moved through branch-channel transfers in Bengaluru in May 2025?',
+    sql: `SELECT ROUND(SUM(t.amount), 2) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'branch' AND t.txn_type = 'transfer' AND b.city = 'Bengaluru' AND t.occurred_at >= '2025-05-01' AND t.occurred_at <= '2025-05-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y6-kolkata-dormant-2026',
+    question: 'Kolkata mein kitne customers aise hain jo abhi dormant hain aur 2026 mein join kiye the?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Kolkata' AND c.status = 'Dormant' AND c.onboarded_at >= '2026-01-01' AND c.onboarded_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y7-chennai-retail-2025',
+    question: 'Chennai T Nagar-ல 2025-ம் வருஷம் எத்தனை Retail customers சேர்ந்தாங்க?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.name = 'Chennai T Nagar' AND c.segment = 'Retail' AND c.onboarded_at >= '2025-01-01' AND c.onboarded_at <= '2025-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y8-east-closed-typos',
+    question: 'shw me teh nuber of custmers with clsed status in teh East reigon',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE c.status = 'Closed' AND b.region = 'East'`,
+    kind: 'answer',
+  },
+  {
+    id: 'y9-delhi-retail-online-weekday',
+    question:
+      'On which weekday were the most online transactions made by Retail customers in Delhi during 2026?',
+    sql: `SELECT COUNT(*) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'online' AND c.segment = 'Retail' AND b.city = 'Delhi' AND t.occurred_at >= '2026-01-01' AND t.occurred_at <= '2026-12-31' AND CAST(strftime('%w', t.occurred_at) AS INTEGER) = 5`,
+    kind: 'answer',
+  },
+  {
+    id: 'y10-north-east-active-2025',
+    question:
+      'For customers who joined in 2025, compare the number still active in the North region with the number still active in the East region.',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE c.status = 'Active' AND c.onboarded_at >= '2025-01-01' AND c.onboarded_at <= '2025-12-31' AND b.region = 'North'`,
+    kind: 'answer',
+  },
+  {
+    id: 'n9-pune-distinct-retail-online',
+    question: 'In Q2 2025, how many different Retail customers made online transactions at Pune FC Road?',
+    sql: `SELECT COUNT(DISTINCT c.id) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE c.segment = 'Retail' AND t.channel = 'online' AND b.name = 'Pune FC Road' AND t.occurred_at >= '2025-04-01' AND t.occurred_at <= '2025-06-30'`,
+    kind: 'answer',
+  },
+  {
+    id: 'messy-mumbi',
+    question: 'How many customers are there in Mumbi?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Mumbai'`,
+    kind: 'answer',
+  },
+  {
+    id: 'messy-banglore',
+    question: 'How many customers are booked in Banglore?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Bengaluru'`,
+    kind: 'answer',
+  },
+  {
+    id: 'messy-kochi',
+    question: 'How many customers are there in Kochi?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-year-2030',
+    question: 'How many customers joined in 2030?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-feb-30',
+    question: 'How many customers joined on February 30 2026?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-credit-score',
+    question: 'What is the average credit score of customers in Pune?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-age',
+    question: 'What is the average age of SME customers?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-approved-and-rejected',
+    question: 'How many applications were approved and rejected in 2026?',
+    sql: '',
+    kind: 'clarify',
+  },
+  {
+    id: 'messy-nonsense',
+    question: 'asdf qwerty blorple',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-weather',
+    question: 'what is the weather in Chennai tomorrow',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-unknown-branch',
+    question: 'How many customers are booked at Pune MG Road branch?',
+    sql: '',
+    kind: 'refuse',
+  },
+  {
+    id: 'messy-before-2025',
+    question: 'How many applications were submitted in 2024?',
+    sql: '',
+    kind: 'refuse',
+  },
 ];

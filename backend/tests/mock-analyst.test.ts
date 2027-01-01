@@ -171,7 +171,7 @@ describe('mock analyst phrasing', () => {
 
     const badYear = await interpret('Show monthly transaction volume for year -2025');
     expect(badYear.kind).toBe('unsupported');
-    expect(badYear.rationale).toMatch(/2025 and 2026/);
+    expect(badYear.rationale).toMatch(/2025-01-01 to 2026-12-31|2025 and 2026/);
   });
 
   it('maps a named branch customer count to the branch template', async () => {

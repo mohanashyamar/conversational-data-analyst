@@ -123,6 +123,12 @@ const TYPO_VOCABULARY = [
   'saturday',
   'sunday',
   'weekend',
+  'number',
+  'region',
+  'show',
+  'the',
+  'with',
+  'status',
 ];
 
 const STEM_MAP: Record<string, string> = {
@@ -233,7 +239,11 @@ export function expandSynonyms(text: string): string {
     .replace(/\bavrage\b/g, 'average')
     .replace(/\bthrouogh\b/g, 'through')
     .replace(/\bennaku\b|\bkaattu\b|\bdikhao\b|\bdikhaiye\b/g, 'show')
-    .replace(/\bshwo\b/g, 'show')
+    .replace(/\bshwo\b|\bshw\b/g, 'show')
+    .replace(/\bteh\b/g, 'the')
+    .replace(/\bnuber\b/g, 'number')
+    .replace(/\breigon\b/g, 'region')
+    .replace(/\bclsed\b/g, 'closed')
     .replace(/\btotla\b/g, 'total')
     .replace(/\btransactoin\b/g, 'transaction')
     .replace(/\bchannle\b/g, 'channel')

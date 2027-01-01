@@ -62,6 +62,8 @@ const DIMENSION_LABEL: Record<string, string> = {
   channel: 'Channel',
   city: 'City',
   rejection_reason: 'Rejection reason',
+  region: 'Region',
+  weekday: 'Weekday',
 };
 
 const LIST_COLUMN_LABEL: Record<ListColumnId, string> = {
@@ -629,6 +631,7 @@ export function presentAnswer(args: {
   totalCount?: number;
   provider?: AiProviderId;
   providerLabel?: string;
+  interpretedAs?: string;
 }): AnalystAnswer {
   const table = buildTable(args.spec, args.rows);
   const chart = pivotChart(args.spec, args.rows);
@@ -676,11 +679,35 @@ export function presentAnswer(args: {
   if (args.provider) answer.provider = args.provider;
   if (args.providerLabel) answer.providerLabel = args.providerLabel;
   answer.resultRows = args.rows.slice(0, 10);
-  answer.querySummary = [
-    args.spec.dataset,
-    ...args.spec.filters.map((filter) => `${filter.field} ${filter.op} ${String(filter.value)}`),
-    args.spec.dimensions.length > 0 ? `by ${args.spec.dimensions.join(', ')}` : 'total',
-  ].join(' · ');
+  const dateFrom = args.spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
+  const dateTo = args.spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
+  answer.interpretedAs =
+    args.interpretedAs ??
+    [
+      'Interpreted as:',
+      args.spec.dataset,
+      args.spec.measures.length > 0 ? `measure ${args.spec.measures.join(', ')}` : 'record list',
+      args.spec.dimensions.length > 0 ? `grouped by ${args.spec.dimensions.join(', ')}` : 'total',
+      args.spec.dataset === 'onboarding'
+        ? `date column ${args.spec.dateField === 'decided' ? 'decided_at' : 'submitted_at'}`
+        : args.spec.dataset === 'transactions'
+          ? 'date column occurred_at'
+          : args.spec.dataset === 'customers'
+            ? 'date column onboarded_at'
+            : null,
+      dateFrom || dateTo
+        ? `period ${String(dateFrom?.value ?? 'start')} to ${String(dateTo?.value ?? 'end')}`
+        : 'period all available dates',
+      args.spec.filters.length > 0
+        ? `filters ${args.spec.filters
+            .filter((filter) => filter.field !== 'date')
+            .map((filter) => `${filter.field} ${filter.op} ${String(filter.value)}`)
+            .join('; ')}`
+        : 'no extra filters',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  answer.querySummary = answer.interpretedAs;
   answer.evidence = args.assumptions?.some((item) => item.startsWith('Used a default'))
     ? 'assumed a default'
     : 'clear';
@@ -700,11 +727,13 @@ export function presentNonQuery(args: {
   candidates?: ClarificationCandidate[];
   provider?: AiProviderId;
   providerLabel?: string;
+  interpretedAs?: string;
 }): AnalystAnswer {
   const answer: AnalystAnswer = {
     status: args.status,
     question: args.question,
     answerText: args.message,
+    interpretedAs: args.interpretedAs ?? `Interpreted as: ${args.status}, no query executed`,
     presentations: ['text'],
     defaultPresentation: 'text',
     explanation: {

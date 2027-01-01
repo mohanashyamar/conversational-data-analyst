@@ -62,11 +62,20 @@ export function selectModels(models: RegisteredModel[], limit: number): Register
     (model) => isAvailable(model) && !isModelMissing(model.provider, model.model),
   );
   if (available.length === 0) return [];
-  const ranked = [...available].sort((left, right) => score(right) - score(left));
+  const groqLow = (model: RegisteredModel) =>
+    model.provider === 'groq' && remainingQuota(model) <= 10;
+  const preferred = available.filter((model) => !groqLow(model));
+  const pool = preferred.length > 0 ? preferred : available;
+  const ranked = [...pool].sort((left, right) => {
+    const quota = remainingQuota(right) - remainingQuota(left);
+    if (quota !== 0) return quota;
+    return score(right) - score(left);
+  });
   const start = cursor % ranked.length;
   cursor += 1;
   const rotated = [...ranked.slice(start), ...ranked.slice(0, start)];
-  return rotated.slice(0, limit);
+  const heldBack = available.filter((model) => groqLow(model) && !rotated.includes(model));
+  return [...rotated, ...heldBack].slice(0, limit);
 }
 
 export function resetRotationForTests(): void {

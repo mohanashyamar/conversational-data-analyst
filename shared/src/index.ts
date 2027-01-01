@@ -44,7 +44,9 @@ export type DimensionId =
   | 'customer'
   | 'channel'
   | 'city'
-  | 'rejection_reason';
+  | 'rejection_reason'
+  | 'region'
+  | 'weekday';
 
 export type TimeGrain = 'month' | 'quarter' | 'year';
 
@@ -220,6 +222,7 @@ export interface AnalystAnswer {
   backupWarning?: string;
   resultRows?: Array<Record<string, string | number | null>>;
   querySummary?: string;
+  interpretedAs?: string;
 }
 
 export interface SuggestionItem {

@@ -169,12 +169,12 @@ export class OpenAiCompatibleClient implements ChatClient {
     let response = await postChatCompletions(this.options, messages, true);
     this.options.onRateLimit?.(response.headers);
     if (response.status === 429) {
-      const retryAfter = Number(response.headers.get('retry-after') ?? '');
-      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
-      if (waitMs > 0 && waitMs <= 2000) {
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-        response = await postChatCompletions(this.options, messages, true);
-      }
+      const retryAfter = response.headers.get('retry-after') ?? '';
+      const preview = await response.text();
+      throw new LlmRequestError(
+        `${label} request failed (429): retry-after=${retryAfter || 'unknown'} ${preview.slice(0, 180)}`,
+        'rate',
+      );
     }
     if (!response.ok && response.status === 400) {
       const preview = await response.text();

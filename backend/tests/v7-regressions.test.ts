@@ -79,7 +79,7 @@ describe('v7 live regressions', () => {
   it('declines credit-score questions with a specific no-data explanation', async () => {
     const data = await ask('What is the average credit score by branch?');
     expect(data.status).toBe('unsupported');
-    expect(data.answerText).toMatch(/does not include credit scores/i);
+    expect(data.answerText).toMatch(/does not include credit scores?/i);
     expect(data.answerText).toMatch(/average transaction value/i);
     expect(questionGuardMessage('average credit score by branch')).toMatch(/credit scores/i);
   });
@@ -113,8 +113,8 @@ describe('v7 live regressions', () => {
 
   it('tells the planner that region filters exist and which date column to use', () => {
     const prompt = buildPlannerSystemPrompt({ knownBranches: [], knownCities: [] });
-    expect(prompt).toMatch(/Region filtering is available/);
-    expect(prompt).toMatch(/dateField: use decided/);
+    expect(prompt).toMatch(/Regions:/);
+    expect(prompt).toMatch(/dateField: decided/);
     expect(prompt).toMatch(/shareOf/);
     expect(prompt).toMatch(/no credit score/);
   });

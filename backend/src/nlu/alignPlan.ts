@@ -9,7 +9,7 @@ function textOf(question: string): string {
 export function namedDateField(question: string): 'submitted' | 'decided' | null {
   const text = textOf(question);
   const decided =
-    /\bdecid(?:e|ed|ing)?\b|\bdecision\b|\bapproval date\b|\bapproved date\b|\bdate of approval\b|\bdisburs/.test(
+    /\bdecid(?:e|ed|ing)?\b|\bdecisions?\b|\bapproval date\b|\bapproved date\b|\bdate of approval\b|\bdisburs/.test(
       text,
     );
   const submitted =
@@ -46,7 +46,7 @@ export function dateFieldNote(question: string, spec: QuerySpec): string | null 
 function isConditionalShare(question: string): boolean {
   const text = textOf(question);
   return (
-    /\bpercent(?:age)?\b|\bshare\b/.test(text) &&
+    /\bpercent(?:age)?\b|\bshare\b|\bfraction\b/.test(text) &&
     (/\brejection_reason\b|\bbecause\b|\binsufficient\b|\bout of\b|\bof the\b|\bof all\b/.test(
       text,
     ) ||
@@ -57,7 +57,7 @@ function isConditionalShare(question: string): boolean {
 export function alignRateIntent(question: string, spec: QuerySpec): QuerySpec {
   const text = textOf(question);
   if (spec.dataset !== 'onboarding' || spec.intent === 'list') return spec;
-  const wantsPercent = /\bpercent(?:age)?\b|\brate\b|\bshare\b/.test(text);
+  const wantsPercent = /\bpercent(?:age)?\b|\brate\b|\bshare\b|\bfraction\b/.test(text);
   if (!wantsPercent) return spec;
   if (isConditionalShare(question)) return spec;
   const rejected = /\breject/.test(text);
@@ -92,7 +92,7 @@ export function shareDenominatorFilters(question: string, spec: QuerySpec): Quer
 
 export function alignShareIntent(question: string, spec: QuerySpec): QuerySpec {
   const text = textOf(question);
-  if (!/\bpercent(?:age)?\b|\bshare\b/.test(text)) return spec;
+  if (!/\bpercent(?:age)?\b|\bshare\b|\bfraction\b/.test(text)) return spec;
   if (
     spec.dataset === 'onboarding' &&
     /\breject|\bapprov/.test(text) &&
@@ -125,9 +125,66 @@ export function repairOrderBy(spec: QuerySpec): QuerySpec {
   return spec;
 }
 
+export function alignWeekdayIntent(question: string, spec: QuerySpec): QuerySpec {
+  const text = textOf(question);
+  if (spec.intent === 'list') return spec;
+  if (!/\bweekday\b|\bday of (?:the )?week\b|\bwhich day\b|\bwhat day\b/.test(text)) return spec;
+  if (spec.dataset === 'branches') return spec;
+  const measure = spec.measures[0] ?? (spec.dataset === 'transactions' ? 'transaction_count' : 'customer_count');
+  const next: QuerySpec = {
+    ...spec,
+    dimensions: ['weekday'],
+    orderBy: { measure, direction: 'desc' },
+  };
+  if (/\bmost\b|\bhighest\b|\btop\b/.test(text)) next.limit = 1;
+  return next;
+}
+
+export function alignRegionIntent(question: string, spec: QuerySpec): QuerySpec {
+  const text = textOf(question);
+  const regions = [...text.matchAll(/\b(north|south|east|west)\b/g)].map(
+    (match) => match[1]![0]!.toUpperCase() + match[1]!.slice(1),
+  );
+  const unique = [...new Set(regions)];
+  if (unique.length < 2 || spec.intent === 'list') return spec;
+  if (!/\bcompare\b|\bversus\b|\bvs\b|\bwith\b/.test(text)) return spec;
+  const filters = spec.filters.filter((filter) => filter.field !== 'region');
+  filters.push({ field: 'region', op: 'in', value: unique });
+  return {
+    ...spec,
+    dimensions: ['region'],
+    filters,
+    orderBy: { measure: spec.measures[0] ?? 'customer_count', direction: 'desc' },
+  };
+}
+
+export function alignOrderIntent(question: string, spec: QuerySpec): QuerySpec {
+  const text = textOf(question);
+  if (spec.intent === 'list' || spec.dimensions.length === 0) return spec;
+  const descending = /\bdescend|\bhighest\b|\bmost\b|\btop\b|\blargest\b/.test(text);
+  const ascending = /\bascend|\blowest\b|\bfewest\b|\bleast\b/.test(text);
+  if (!descending && !ascending) return spec;
+  const valueRank =
+    /\bvalue\b|\bamount\b|\bvolume\b|\bmoney\b/.test(text) &&
+    !/\baverage\b|\bavg\b/.test(text) &&
+    spec.measures.includes('transaction_value');
+  const measure = valueRank
+    ? 'transaction_value'
+    : (spec.orderBy?.measure ?? spec.measures[0]);
+  if (!measure) return spec;
+  return {
+    ...spec,
+    measures: valueRank
+      ? ['transaction_value', ...spec.measures.filter((item) => item !== 'transaction_value')]
+      : spec.measures,
+    orderBy: { measure, direction: ascending && !descending ? 'asc' : 'desc' },
+  };
+}
+
 export function alignChannelIntent(question: string, spec: QuerySpec): QuerySpec {
   const text = textOf(question);
   if (spec.dataset !== 'transactions' || spec.intent === 'list') return spec;
+  if (/\bweekday\b|\bday of (?:the )?week\b|\bwhich day\b/.test(text)) return spec;
   if (/\bchannel/.test(text) && /\bwhich\b|\bhighest\b|\bby channel\b/.test(text)) {
     return {
       ...spec,
@@ -160,9 +217,18 @@ export function alignChannelIntent(question: string, spec: QuerySpec): QuerySpec
 
 export function alignPlan(question: string, spec: QuerySpec): QuerySpec {
   return repairOrderBy(
-    alignChannelIntent(
+    alignOrderIntent(
       question,
-      alignShareIntent(question, alignRateIntent(question, alignDateField(question, spec))),
+      alignRegionIntent(
+        question,
+        alignWeekdayIntent(
+          question,
+          alignChannelIntent(
+            question,
+            alignShareIntent(question, alignRateIntent(question, alignDateField(question, spec))),
+          ),
+        ),
+      ),
     ),
   );
 }

@@ -59,6 +59,7 @@ export function normalizeQuestion(question: string): string {
   return question
     .toLowerCase()
     .replace(/['’]/g, '')
+    .replace(/(\d),(\d)/g, '$1$2')
     .replace(/[^\p{L}\p{M}\p{N}%.\s-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -124,6 +125,10 @@ function lastDayOfMonth(year: string, month: string): string {
   return `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
 }
 
+function padDay(day: string): string {
+  return day.padStart(2, '0');
+}
+
 function parseLooseDate(fragment: string, endOfPeriod: boolean): string | null {
   const iso = fragment.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
   if (iso?.[1]) return iso[1];
@@ -131,6 +136,21 @@ function parseLooseDate(fragment: string, endOfPeriod: boolean): string | null {
   const yearMatch = fragment.match(/(?<!-)(?<!\d)(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;
   if (!year) return null;
+
+  const dayMonth = fragment.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
+  );
+  if (dayMonth?.[1] && dayMonth[2]) {
+    const month = monthNumber(dayMonth[2]);
+    if (month) return `${year}-${month}-${padDay(dayMonth[1])}`;
+  }
+  const monthDay = fragment.match(
+    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\s+(\d{1,2})(?:st|nd|rd|th)?\b/,
+  );
+  if (monthDay?.[1] && monthDay[2]) {
+    const month = monthNumber(monthDay[1]);
+    if (month) return `${year}-${month}-${padDay(monthDay[2])}`;
+  }
 
   const quarterMatch = fragment.match(/\bq([1-4])\b/) ?? fragment.match(/\bquarter\s*([1-4])\b/);
   if (quarterMatch?.[1]) {
@@ -307,7 +327,13 @@ export function extractEntities(question: string): ExtractedEntities {
   if (/\brejected\b|\bdeclined\b|\bturned down\b/.test(text) && !/\brejection rate\b/.test(text)) {
     statuses.push('rejected');
   }
-  if (/\bpending\b|\bin review\b|\bawaiting\b/.test(text)) statuses.push('pending');
+  if (
+    /\bpending\b|\bin review\b|\bawaiting\b|\bwaiting for (?:a |the )?decision\b|\bstill waiting\b/.test(
+      text,
+    )
+  ) {
+    statuses.push('pending');
+  }
   if (/\bdormant\b/.test(text)) statuses.push('Dormant');
   if (/\bclosed\b/.test(text)) statuses.push('Closed');
   if (/\bactive\b/.test(text) && !/\bpending\b/.test(text)) statuses.push('Active');
@@ -333,7 +359,7 @@ export function extractEntities(question: string): ExtractedEntities {
     timeGrain,
     wantsMonthly: timeGrain === 'month',
     wantsRate:
-      /\brate\b|\bratio\b|\bpercent/.test(text) ||
+      /\brate\b|\bratio\b|\bpercent|\bfraction\b|\bshare\b/.test(text) ||
       /\brejected vs\b|\brejected versus\b|\bvs total\b|\bversus total\b/.test(text),
     wantsCompare: /\bcompare\b|\bversus\b|\bvs\b|\bdifference\b|\bagainst\b/.test(text),
   };

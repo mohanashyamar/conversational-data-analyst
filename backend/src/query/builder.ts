@@ -66,6 +66,7 @@ function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
   const needsBranch =
     spec.dimensions.includes('branch') ||
     spec.dimensions.includes('city') ||
+    spec.dimensions.includes('region') ||
     spec.filters.some(
       (filter) => filter.field === 'branch' || filter.field === 'city' || filter.field === 'region',
     ) ||
@@ -172,6 +173,13 @@ function dimensionSql(
       return 't.channel';
     case 'rejection_reason':
       return 'a.rejection_reason';
+    case 'region':
+      return 'b.region';
+    case 'weekday':
+      if (!dateColumn) {
+        throw new QuerySecurityError('Weekday grouping is not available for this dataset.');
+      }
+      return `CASE CAST(strftime('%w', ${dateColumn}) AS INTEGER) WHEN 0 THEN 'Sunday' WHEN 1 THEN 'Monday' WHEN 2 THEN 'Tuesday' WHEN 3 THEN 'Wednesday' WHEN 4 THEN 'Thursday' WHEN 5 THEN 'Friday' WHEN 6 THEN 'Saturday' END`;
     default: {
       const exhaustive: never = dimension;
       throw new QuerySecurityError(`Unsupported dimension: ${String(exhaustive)}`);

@@ -6,14 +6,15 @@ import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
 import { containsPlaceholder, normalizeCompletionText } from './normalizeCompletion.js';
-import { missingConstraints } from './constraints.js';
 import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
 import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
 import {
   buildPlannerSystemPrompt,
   buildPlannerUserPrompt,
   buildRepairUserPrompt,
+  buildSelfCheckPrompt,
 } from './prompts.js';
+import { validateReadOnlySql } from '../query/safeSql.js';
 import { closestSuggestions } from './suggestions.js';
 import {
   AnalystProviderError,
@@ -474,6 +475,22 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       ? record.answer
       : record.rationale;
 
+  if ((specSource === null || specSource === undefined) && typeof record.sql === 'string') {
+    const sql = validateReadOnlySql(record.sql);
+    return {
+      kind: 'query',
+      confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
+      templateId: null,
+      spec: null,
+      sql,
+      rationale: sanitizePlannerText(
+        rationaleSource,
+        'Mapped the question to a validated read-only SELECT.',
+      ),
+      suggestions: [],
+    };
+  }
+
   if (specSource === null || specSource === undefined) {
     throw new QuerySecurityError('Model output used an unknown interpretation kind.');
   }
@@ -654,12 +671,8 @@ export class LlmAnalyst implements Analyst {
     ]);
     try {
       const parsed = parseModelOutput(first, question);
-      const missing =
-        parsed.kind === 'query' && parsed.spec ? missingConstraints(question, parsed.spec) : [];
-      if (missing.length === 0) return parsed;
-      throw new QuerySecurityError(
-        `The plan omitted: ${missing.map((item) => `${item.kind}=${item.value}`).join(', ')}`,
-      );
+      if (parsed.kind !== 'query' || parsed.spec || parsed.sql) return parsed;
+      throw new QuerySecurityError('The plan did not include a query or a read-only SELECT.');
     } catch (error) {
       const validationError = error instanceof Error ? error.message : 'Invalid model output.';
       logger.warn('llm_spec_repair', { provider: this.name, error: validationError });
@@ -671,21 +684,7 @@ export class LlmAnalyst implements Analyst {
         },
       ]);
       try {
-        const parsed = parseModelOutput(repaired, question);
-        const missing =
-          parsed.kind === 'query' && parsed.spec ? missingConstraints(question, parsed.spec) : [];
-        if (missing.length > 0) {
-          return {
-            kind: 'unsupported',
-            confidence: 0,
-            templateId: null,
-            spec: null,
-            rationale:
-              'I could not apply every part of that question safely. Please retry in a few seconds or rephrase it.',
-            suggestions: closestSuggestions(question),
-          };
-        }
-        return parsed;
+        return parseModelOutput(repaired, question);
       } catch (repairError) {
         throw new AnalystProviderError(
           repairError instanceof Error
@@ -694,6 +693,34 @@ export class LlmAnalyst implements Analyst {
         );
       }
     }
+  }
+
+  async review(
+    question: string,
+    plan: string,
+    rows: Array<Record<string, string | number | null>>,
+  ): Promise<Interpretation | null> {
+    if (!this.client) return null;
+    const raw = await this.client.complete([
+      { role: 'system', content: buildPlannerSystemPrompt({ knownBranches: [], knownCities: [] }) },
+      { role: 'user', content: buildSelfCheckPrompt(question, plan, rows.slice(0, 8)) },
+    ]);
+    const parsed = JSON.parse(raw.includes('{') ? raw.slice(raw.indexOf('{')) : raw) as {
+      ok?: boolean;
+      spec?: unknown;
+      sql?: unknown;
+      reason?: string;
+    };
+    if (parsed.ok !== false) return null;
+    return parseModelInterpretation(
+      {
+        kind: 'query',
+        rationale: parsed.reason ?? 'Repaired the plan after the result check.',
+        spec: parsed.spec ?? null,
+        sql: parsed.sql ?? null,
+      },
+      question,
+    );
   }
 }
 

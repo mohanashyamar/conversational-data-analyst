@@ -1,25 +1,28 @@
-import type { AnalystAnswer, ConversationTurn } from '@cda/shared';
-import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
+import type { AnalystAnswer, ConversationTurn, QuerySpec } from '@cda/shared';
+import { buildAssumptions, humanizeFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { classifyConversation } from '../nlu/conversation.js';
 import { preplanQuestion } from '../nlu/preplanner.js';
+import { offlinePreplanQuestion } from '../nlu/offlinePreplanner.js';
+import { handleGracefully, interpretLine } from '../nlu/graceful.js';
+import { logger } from '../logger.js';
+import { alignDateField, alignPlan, repairOrderBy } from '../nlu/alignPlan.js';
 import {
   alignMeasureIntent,
   applyDetectedConstraints,
-  missingConstraints,
   remapDataset,
 } from '../nlu/constraints.js';
-import { logger } from '../logger.js';
-import { alignPlan, dateFieldNote, repairOrderBy } from '../nlu/alignPlan.js';
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
 import { questionGuardMessage } from '../nlu/guards.js';
+import { structuralMismatch } from '../nlu/selfCheck.js';
 import type { Interpretation } from '../nlu/types.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
 import { executeCompiledCount, executeCompiledQuery } from '../query/executor.js';
+import { executeReadOnlySql } from '../query/safeSql.js';
 import { QuerySecurityError } from '../security/allowlist.js';
 
 let analyst = createAnalyst();
@@ -44,17 +47,44 @@ function cacheKey(question: string, history: ConversationTurn[]): string {
   return `${question.trim().toLowerCase().replace(/\s+/g, ' ')}::${previous}`;
 }
 
+function withNotes(text: string, notes: string[]): string {
+  return notes.length > 0 ? `${notes.join(' ')} ${text}` : text;
+}
+
+async function executeSpec(spec: QuerySpec) {
+  const executable = repairOrderBy(spec);
+  const compiled = compileQuery(executable);
+  const rows = executeCompiledQuery(compiled);
+  const totalCount = executeCompiledCount(compiled);
+  return { executable, compiled, rows, totalCount };
+}
+
 export async function answerQuestion(
   question: string,
   history: ConversationTurn[] = [],
 ): Promise<{ answer: AnalystAnswer; cached: boolean }> {
   const key = cacheKey(question, history);
   const hit = cache.get(key);
-  if (hit) {
-    return { answer: hit, cached: true };
+  if (hit) return { answer: hit, cached: true };
+
+  const graceful = handleGracefully(question);
+  if (graceful.block) {
+    const answer = presentNonQuery({
+      question,
+      status: graceful.block.status,
+      message: graceful.block.message,
+      suggestions: graceful.block.suggestions,
+      confidence: 1,
+      provider: 'mock',
+      providerLabel: 'Guard',
+      interpretedAs: graceful.block.interpretedAs,
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
   }
 
-  const guardMessage = questionGuardMessage(question);
+  const effective = graceful.question;
+  const guardMessage = questionGuardMessage(effective);
   if (guardMessage) {
     const answer = presentNonQuery({
       question,
@@ -64,12 +94,13 @@ export async function answerQuestion(
       confidence: 1,
       provider: 'mock',
       providerLabel: 'Guard',
+      interpretedAs: interpretLine({ blocked: guardMessage, notes: graceful.notes }),
     });
     cache.set(key, answer);
     return { answer, cached: false };
   }
 
-  const conversation = classifyConversation(question);
+  const conversation = classifyConversation(effective);
   if (conversation) {
     const answer = presentNonQuery({
       question,
@@ -79,57 +110,41 @@ export async function answerQuestion(
       confidence: 1,
       provider: 'mock',
       providerLabel: 'Conversation',
+      interpretedAs: interpretLine({ blocked: conversation.kind }),
     });
     cache.set(key, answer);
     return { answer, cached: false };
   }
 
-  if (
-    /\b(recent stuff|those particular|some customers|show me customers)\b/i.test(question) &&
-    !/\b(nikhil|details|named|called)\b/i.test(question)
-  ) {
-    const answer = presentNonQuery({
-      question,
-      status: 'clarify',
-      message:
-        'Which customers do you mean? I can list customers, count them, or look up one customer by name.',
-      suggestions: [
-        'Give me the customer list.',
-        'How many customers are there?',
-        'Show me the details for customer Nikhil Iyer',
-      ],
-      confidence: 0.9,
-      provider: 'mock',
-      providerLabel: 'Clarification',
-    });
-    cache.set(key, answer);
-    return { answer, cached: false };
-  }
-
-  const planned = preplanQuestion(question, history);
-  let interpretation = planned
-    ? planned
-    : await Promise.race([
-        currentAnalyst().interpret(
-          question,
-          {
-            knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
-            knownCities: [...CITY_CATALOG],
-          },
-          history,
-        ),
-        new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
-        }),
-      ]).catch((): Interpretation => ({
+  const analystName = currentAnalyst().name;
+  const planned =
+    analystName === 'mock' || analystName === 'stub-llm' || analystName === 'failing-llm'
+      ? offlinePreplanQuestion(effective, history)
+      : preplanQuestion(effective, history);
+  let interpretation =
+    planned ??
+    (await Promise.race([
+      currentAnalyst().interpret(
+        effective,
+        {
+          knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+          knownCities: [...CITY_CATALOG],
+        },
+        history,
+      ),
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Answer deadline exceeded')), 22_000);
+      }),
+    ]).catch(
+      (): Interpretation => ({
         kind: 'unsupported',
         confidence: 0,
         templateId: null,
         spec: null,
-        rationale:
-          "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
+        rationale: "I couldn't answer that reliably before the time limit. Try a shorter rephrasing.",
         suggestions: [],
-      }));
+      }),
+    ));
 
   const providerFields = {
     ...(interpretation.provider ? { provider: interpretation.provider } : {}),
@@ -148,45 +163,13 @@ export async function answerQuestion(
       confidence: interpretation.confidence,
       ...(interpretation.candidates ? { candidates: interpretation.candidates } : {}),
       ...providerFields,
+      interpretedAs: interpretLine({ blocked: 'needs one clarification', notes: graceful.notes }),
     });
     cache.set(key, answer);
     return { answer, cached: false };
   }
 
-  if (interpretation.kind === 'query' && interpretation.spec) {
-    const aligned = alignPlan(
-      question,
-      applyDetectedConstraints(
-        question,
-        remapDataset(question, alignMeasureIntent(question, interpretation.spec)),
-      ),
-    );
-    interpretation = {
-      ...interpretation,
-      spec: aligned,
-    };
-    const missing = missingConstraints(question, aligned);
-    if (missing.length > 0) {
-      const repaired = applyDetectedConstraints(question, aligned);
-      if (missingConstraints(question, repaired).length === 0) {
-        interpretation = { ...interpretation, spec: repaired };
-      } else {
-        const answer = presentNonQuery({
-          question,
-          status: 'unsupported',
-          message:
-            'I could not apply every part of that question safely. Please retry in a few seconds or rephrase it.',
-          suggestions: interpretation.suggestions,
-          confidence: 0,
-          ...providerFields,
-        });
-        cache.set(key, answer);
-        return { answer, cached: false };
-      }
-    }
-  }
-
-  if (interpretation.kind !== 'query' || !interpretation.spec) {
+  if (interpretation.kind !== 'query' || (!interpretation.spec && !interpretation.sql)) {
     const answer = presentNonQuery({
       question,
       status:
@@ -202,6 +185,7 @@ export async function answerQuestion(
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
       ...providerFields,
+      interpretedAs: interpretLine({ blocked: 'no safe query', notes: graceful.notes }),
     });
     answer.spec = null;
     cache.set(key, answer);
@@ -209,42 +193,147 @@ export async function answerQuestion(
   }
 
   try {
+    if (interpretation.sql && !interpretation.spec) {
+      let rows = executeReadOnlySql(interpretation.sql);
+      const reviewer = currentAnalyst();
+      if (reviewer.review) {
+        const repaired = await reviewer.review(effective, interpretation.sql, rows);
+        if (repaired?.sql) {
+          interpretation = { ...interpretation, sql: repaired.sql };
+          rows = executeReadOnlySql(repaired.sql);
+        } else if (repaired?.spec) {
+          interpretation = { ...interpretation, spec: repaired.spec };
+          delete interpretation.sql;
+        }
+      }
+      if (interpretation.sql && !interpretation.spec) {
+        const columns = Object.keys(rows[0] ?? { result: null });
+        const answer: AnalystAnswer = {
+          status: 'answered',
+          question,
+          answerText: withNotes(
+            rows.length === 0
+              ? 'No matching records were found.'
+              : `Returned ${rows.length} row${rows.length === 1 ? '' : 's'} from a read-only query.`,
+            graceful.notes,
+          ),
+          presentations: ['table', 'text'],
+          defaultPresentation: 'table',
+          table: {
+            columns: columns.map((key) => ({ key, label: key, format: 'text' as const })),
+            rows,
+          },
+          explanation: {
+            tables: [],
+            templateId: 'sql',
+            templateLabel: 'Validated read-only SELECT',
+            rowCount: rows.length,
+            filters: [],
+            confidence: interpretation.confidence,
+            interpretation: interpretation.rationale,
+            sqlPreview: interpretation.sql,
+          },
+          suggestions: humanizeFollowUps(effective, {
+            dataset: 'transactions',
+            dimensions: [],
+            measures: ['transaction_count'],
+            filters: [],
+          }, interpretation.suggestions),
+          interpretedAs: interpretLine({
+            dataset: 'read-only SQL',
+            notes: graceful.notes,
+          }),
+          spec: null,
+          resultRows: rows.slice(0, 10),
+          ...providerFields,
+        };
+        if (answer.interpretedAs) answer.querySummary = answer.interpretedAs;
+        cache.set(key, answer);
+        return { answer, cached: false };
+      }
+    }
+
     if (!interpretation.spec) {
       throw new QuerySecurityError('The plan did not include a query specification.');
     }
-    const executable = repairOrderBy(interpretation.spec);
-    interpretation = { ...interpretation, spec: executable };
-    const compiled = compileQuery(executable);
-    const rows = executeCompiledQuery(compiled);
-    const totalCount = executeCompiledCount(compiled);
-    const templateId = interpretation.templateId ?? compiled.templateId;
-    const assumptions = buildAssumptions(question, templateId, executable, false);
-    const followUps =
-      interpretation.followUps ??
-      (interpretation.suggestions.length > 0
+
+    interpretation = {
+      ...interpretation,
+      spec: alignPlan(
+        effective,
+        applyDetectedConstraints(
+          effective,
+          remapDataset(
+            effective,
+            alignMeasureIntent(effective, alignDateField(effective, interpretation.spec)),
+          ),
+        ),
+      ),
+    };
+    if (!interpretation.spec) {
+      throw new QuerySecurityError('The plan did not include a query specification.');
+    }
+    let executed = await executeSpec(interpretation.spec);
+    const mismatch = structuralMismatch(executed.executable, executed.rows);
+    const reviewer = currentAnalyst();
+    if ((mismatch || reviewer.review) && reviewer.review) {
+      const repaired = await reviewer.review(
+        effective,
+        JSON.stringify(executed.executable),
+        executed.rows,
+      );
+      if (repaired?.spec) {
+        const next = await executeSpec(repaired.spec);
+        if (!structuralMismatch(next.executable, next.rows)) {
+          interpretation = { ...interpretation, spec: repaired.spec };
+          executed = next;
+        }
+      }
+    } else if (mismatch) {
+      const answer = presentNonQuery({
+        question,
+        status: 'unsupported',
+        message: 'The result did not match the question, so I am not showing a number.',
+        suggestions: interpretation.suggestions,
+        confidence: 0,
+        ...providerFields,
+        interpretedAs: interpretLine({ blocked: mismatch, notes: graceful.notes }),
+      });
+      cache.set(key, answer);
+      return { answer, cached: false };
+    }
+
+    const executable = executed.executable;
+    const templateId = interpretation.templateId ?? executed.compiled.templateId;
+    const followUps = humanizeFollowUps(
+      effective,
+      executable,
+      interpretation.suggestions.length > 0
         ? interpretation.suggestions
-        : buildFollowUps(question, templateId, executable));
+        : [],
+    );
     const answer = presentAnswer({
       question,
       spec: executable,
-      compiled,
-      rows,
+      compiled: executed.compiled,
+      rows: executed.rows,
       confidence: interpretation.confidence,
       interpretation: interpretation.rationale,
       templateId,
-      assumptions,
+      assumptions: [
+        ...graceful.notes,
+        ...buildAssumptions(effective, templateId, executable, false),
+      ],
       followUps,
-      ...(totalCount !== undefined ? { totalCount } : {}),
+      ...(executed.totalCount !== undefined ? { totalCount: executed.totalCount } : {}),
       ...providerFields,
     });
+    answer.answerText = withNotes(answer.answerText, graceful.notes);
+
     const regionFilter = executable.filters.find((filter) => filter.field === 'region');
     if (regionFilter && executable.dimensions.length === 0 && executable.intent !== 'list') {
       const breakdown = executeCompiledQuery(
-        compileQuery({
-          ...executable,
-          dimensions: ['branch'],
-          shareOf: undefined,
-        }),
+        compileQuery({ ...executable, dimensions: ['branch'], shareOf: undefined }),
       );
       const measure = executable.measures[0] ?? '';
       const parts = breakdown.map((row) => {
@@ -255,26 +344,27 @@ export async function answerQuestion(
             : formatNumber(raw);
         return `${String(row.branch)}: ${formatted}`;
       });
-      if (parts.length > 0)
-        answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
+      if (parts.length > 0) answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
     }
-    if (interpretation.templateId === 'quarter_compare') {
-      const q4 = rows.filter((row) => String(row.quarter ?? '').endsWith('Q4'));
-      if (answer.table) {
-        answer.table = { ...answer.table, rows: q4 as typeof answer.table.rows };
-      }
+
+    if (
+      executed.rows.some((row) => String(row.quarter ?? '').endsWith('Q4')) &&
+      executed.rows.some((row) => String(row.quarter ?? '').startsWith('2025')) &&
+      executed.rows.some((row) => String(row.quarter ?? '').startsWith('2026'))
+    ) {
       const previous = Number(
-        q4.find((row) => String(row.quarter).startsWith('2025'))?.application_count ?? 0,
+        executed.rows.find((row) => String(row.quarter) === '2025-Q4')?.application_count ?? 0,
       );
       const current = Number(
-        q4.find((row) => String(row.quarter).startsWith('2026'))?.application_count ?? 0,
+        executed.rows.find((row) => String(row.quarter) === '2026-Q4')?.application_count ?? 0,
       );
-      answer.answerText = `Q4 2026 had ${current} applications, compared with ${previous} in Q4 2025.`;
+      if (previous || current) {
+        const q4 = executed.rows.filter((row) => String(row.quarter ?? '').endsWith('Q4'));
+        if (answer.table) answer.table = { ...answer.table, rows: q4 as typeof answer.table.rows };
+        answer.answerText = `Q4 2026 had ${current} applications, compared with ${previous} in Q4 2025.`;
+      }
     }
-    if (
-      interpretation.templateId === 'customer_growth' ||
-      (/\bhow many customers\b/i.test(question) && /\bgrows fastest\b/i.test(question))
-    ) {
+    if (/\bhow many customers\b/i.test(effective) && /\bgrows fastest\b/i.test(effective)) {
       const total = executeCompiledQuery(
         compileQuery({
           dataset: 'customers',
@@ -283,73 +373,64 @@ export async function answerQuestion(
           filters: [],
         }),
       );
-      const count = Number(total[0]?.customer_count ?? 0);
-      answer.answerText = `There are ${count} customers. ${answer.answerText}`;
+      answer.answerText = `There are ${Number(total[0]?.customer_count ?? 0)} customers. ${answer.answerText}`;
     }
-    if (executable.dimensions.includes('month') && executable.measures[0]) {
-      const measure = executable.measures[0];
-      const total = rows.reduce((sum, row) => sum + Number(row[measure] ?? 0), 0);
-      answer.answerText = `There were ${total} in total. ${answer.answerText}`;
-    }
-    const dateNote = dateFieldNote(question, executable);
+
+    const dateNote =
+      executable.dataset === 'onboarding' && executable.dateField === 'decided'
+        ? 'Dates use the decision date.'
+        : executable.dataset === 'onboarding' &&
+            (executable.filters.some((filter) => filter.field === 'date') ||
+              executable.dimensions.includes('month'))
+          ? 'Dates use the submission date.'
+          : null;
     if (dateNote && !answer.answerText.includes(dateNote.replace(/\.$/, ''))) {
       answer.answerText = `${answer.answerText} ${dateNote}`;
     }
+
+    if (executable.dimensions.includes('month') && executable.measures[0]) {
+      const measure = executable.measures[0];
+      const total = executed.rows.reduce((sum, row) => sum + Number(row[measure] ?? 0), 0);
+      const formatted =
+        measure.includes('value') || measure.includes('amount')
+          ? formatCurrency(total)
+          : formatNumber(total);
+      answer.answerText = `There were ${formatted} in total. ${answer.answerText}`;
+    }
+
     if (executable.shareOf) {
-      const shareSpec = {
-        dataset: executable.dataset,
-        dimensions: [],
-        measures: executable.measures,
-        filters: executable.shareOf.filters,
-      };
-      const shareRows = executeCompiledQuery(compileQuery(shareSpec));
+      const shareRows = executeCompiledQuery(
+        compileQuery({
+          dataset: executable.dataset,
+          dimensions: [],
+          measures: executable.measures,
+          filters: executable.shareOf.filters,
+        }),
+      );
       const measure = executable.measures[0] ?? '';
-      let part = Number(rows[0]?.[measure] ?? 0);
-      let whole = Number(shareRows[0]?.[measure] ?? 0);
-      if (
-        whole > 0 &&
-        (part > whole || (part === whole && whole > 0 && /\bpercent|share\b/i.test(question)))
-      ) {
-        const repaired = alignPlan(question, executable);
-        if (repaired.shareOf) {
-          const repairedRows = executeCompiledQuery(compileQuery(repaired));
-          const repairedShare = executeCompiledQuery(
-            compileQuery({
-              dataset: repaired.dataset,
-              dimensions: [],
-              measures: repaired.measures,
-              filters: repaired.shareOf.filters,
-            }),
-          );
-          part = Number(repairedRows[0]?.[repaired.measures[0] ?? ''] ?? 0);
-          whole = Number(repairedShare[0]?.[repaired.measures[0] ?? ''] ?? 0);
-        }
-      }
+      const part = Number(executed.rows[0]?.[measure] ?? 0);
+      const whole = Number(shareRows[0]?.[measure] ?? 0);
       if (whole > 0 && part <= whole) {
-        const pct = (part / whole) * 100;
-        answer.answerText = `${answer.answerText} That is ${part} of ${whole} (${pct.toFixed(2)}%).`;
+        answer.answerText = `${answer.answerText} That is ${part} of ${whole} (${((part / whole) * 100).toFixed(2)}%).`;
       }
     }
-    if (interpretation.rationale.toLowerCase().includes('mock interpreter')) {
-      answer.evidence = 'answered by backup';
-      answer.backupWarning =
-        'A live model was unavailable, so this answer came from the backup interpreter.';
-      answer.explanation.evidence = answer.evidence;
-    }
+
     cache.set(key, answer);
     return { answer, cached: false };
   } catch (error) {
     if (error instanceof QuerySecurityError) {
       logger.warn('query_rejected', { question, error: error.message });
-      const answer = presentNonQuery({
-        question,
-        status: 'unsupported',
-        message:
-          'I could not run that analysis safely. Please retry in a few seconds or rephrase the question.',
-        suggestions: interpretation.suggestions,
-        confidence: interpretation.confidence,
-      });
-      return { answer, cached: false };
+      return {
+        answer: presentNonQuery({
+          question,
+          status: 'unsupported',
+          message: 'I could not run that analysis safely. Please rephrase the question.',
+          suggestions: interpretation.suggestions,
+          confidence: interpretation.confidence,
+          interpretedAs: interpretLine({ blocked: 'query rejected', notes: graceful.notes }),
+        }),
+        cached: false,
+      };
     }
     throw error;
   }

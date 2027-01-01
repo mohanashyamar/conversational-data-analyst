@@ -26,6 +26,9 @@ submission submitted applied
 q1 q2 q3 q4
 january february march april may june july august september october november december
 jan feb mar apr jun jul aug sep oct nov dec
+inclusive rupees money moved through weekday weekdays region regions
+different distinct unique made waiting fraction number
+north south east west
 `
     .trim()
     .split(/\s+/),
@@ -62,6 +65,8 @@ const DIMENSION_WORDS: Record<string, string[]> = {
   channel: ['channel', 'channels'],
   city: ['city', 'cities'],
   rejection_reason: ['reason', 'reasons'],
+  region: ['region', 'regions'],
+  weekday: ['weekday', 'weekdays', 'day'],
 };
 
 const OPERATOR_WORDS: Record<string, string[]> = {

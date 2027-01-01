@@ -129,15 +129,68 @@ function canonicalizeValue(field: string, value: unknown): unknown {
   return value;
 }
 
+function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string');
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    return value
+      .split(/[,\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function coerceNumber(value: unknown): unknown {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return value;
+}
+
 function coerceSpec(input: unknown): unknown {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     return input;
   }
   const record = { ...(input as Record<string, unknown>) };
+  if (typeof record.dataset === 'string') {
+    const dataset = record.dataset.trim().toLowerCase();
+    if (dataset === 'applications' || dataset === 'onboarding_applications') {
+      record.dataset = 'onboarding';
+    } else {
+      record.dataset = dataset;
+    }
+  }
+  if (record.groupBy !== undefined && record.dimensions === undefined) {
+    record.dimensions = record.groupBy;
+  }
+  if (record.metrics !== undefined && record.measures === undefined) {
+    record.measures = record.metrics;
+  }
+  record.dimensions = asStringList(record.dimensions);
+  record.measures = asStringList(record.measures);
+  if (!Array.isArray(record.filters)) record.filters = [];
+  if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);
+  if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
+  if (typeof record.topN !== 'undefined') record.topN = coerceNumber(record.topN);
+
+  if (typeof record.dateFrom === 'string' || typeof record.dateTo === 'string') {
+    const filters = Array.isArray(record.filters) ? [...record.filters] : [];
+    if (typeof record.dateFrom === 'string') {
+      filters.push({ field: 'date', op: 'gte', value: record.dateFrom });
+    }
+    if (typeof record.dateTo === 'string') {
+      filters.push({ field: 'date', op: 'lte', value: record.dateTo });
+    }
+    record.filters = filters;
+  }
+
   if (record.intent === 'list' || (Array.isArray(record.columns) && record.columns.length > 0)) {
     record.intent = 'list';
-    if (!Array.isArray(record.dimensions)) record.dimensions = [];
-    if (!Array.isArray(record.measures)) record.measures = [];
+    record.dimensions = [];
+    record.measures = [];
     if (
       (!Array.isArray(record.columns) || record.columns.length === 0) &&
       typeof record.dataset === 'string' &&
@@ -147,7 +200,18 @@ function coerceSpec(input: unknown): unknown {
         ...DEFAULT_LIST_COLUMNS[record.dataset as keyof typeof DEFAULT_LIST_COLUMNS],
       ];
     }
+  } else if (
+    Array.isArray(record.measures) &&
+    record.measures.length === 0 &&
+    typeof record.dataset === 'string'
+  ) {
+    if (record.dataset === 'onboarding') record.measures = ['application_count'];
+    if (record.dataset === 'transactions') record.measures = ['transaction_value'];
+    if (record.dataset === 'customers' || record.dataset === 'branches') {
+      record.measures = ['customer_count'];
+    }
   }
+
   const dimensions = Array.isArray(record.dimensions)
     ? record.dimensions.filter((item): item is string => typeof item === 'string')
     : [];
@@ -174,16 +238,56 @@ function coerceSpec(input: unknown): unknown {
       if (typeof filter !== 'object' || filter === null) return filter;
       const item = { ...(filter as Record<string, unknown>) };
       if (typeof item.field === 'string') {
-        item.value = canonicalizeValue(item.field, item.value);
+        const field = item.field.trim().toLowerCase();
+        item.field =
+          field === 'name' || field === 'customer_name' || field === 'full_name'
+            ? 'customer'
+            : field;
+        item.value = canonicalizeValue(String(item.field), item.value);
+      }
+      if (typeof item.op === 'string') {
+        const op = item.op.trim().toLowerCase();
+        item.op =
+          op === '=' || op === '==' || op === 'equals'
+            ? 'eq'
+            : op === '>='
+              ? 'gte'
+              : op === '<='
+                ? 'lte'
+                : op;
       }
       return item;
     });
   }
 
+  if (typeof record.orderBy === 'object' && record.orderBy !== null) {
+    const order = { ...(record.orderBy as Record<string, unknown>) };
+    if (typeof order.direction === 'string') {
+      order.direction = order.direction.toLowerCase() === 'asc' ? 'asc' : 'desc';
+    }
+    record.orderBy = order;
+  }
+
   delete record.timeGrain;
   delete record.topN;
   delete record.sort;
+  delete record.groupBy;
+  delete record.metrics;
+  delete record.dateFrom;
+  delete record.dateTo;
   return record;
+}
+
+export function sanitizePlannerText(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || value.trim() === '') return fallback;
+  const text = value.trim();
+  if (
+    /^(the user asked|user asks|i need to|let me|we need to|the question is)/i.test(text) ||
+    /\b(chain of thought|reasoning:)\b/i.test(text)
+  ) {
+    return fallback;
+  }
+  return text;
 }
 
 function asStringArray(value: unknown): string[] {
@@ -289,10 +393,10 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       confidence: typeof record.confidence === 'number' ? record.confidence : 0.7,
       templateId: null,
       spec: null,
-      rationale:
-        typeof record.rationale === 'string' && record.rationale.trim() !== ''
-          ? record.rationale
-          : 'I can answer questions about this banking dataset. Try a suggested question.',
+      rationale: sanitizePlannerText(
+        typeof record.answer === 'string' ? record.answer : record.rationale,
+        'I can answer questions about this banking dataset. Try a suggested question.',
+      ),
       suggestions: fallbackSuggestions,
     };
   }
@@ -320,6 +424,11 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         ? record
         : null;
 
+  const rationaleSource =
+    typeof record.answer === 'string' && record.answer.trim() !== ''
+      ? record.answer
+      : record.rationale;
+
   if (specSource === null || specSource === undefined) {
     throw new QuerySecurityError('Model output used an unknown interpretation kind.');
   }
@@ -340,10 +449,10 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
     confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
     templateId: typeof record.templateId === 'string' ? record.templateId : null,
     spec,
-    rationale:
-      typeof record.rationale === 'string' && record.rationale.trim() !== ''
-        ? record.rationale
-        : 'Mapped the question to an allow-listed query specification.',
+    rationale: sanitizePlannerText(
+      rationaleSource,
+      'Mapped the question to an allow-listed query specification.',
+    ),
     suggestions: [],
   };
   if (assumptions.length > 0) interpretation.assumptions = assumptions;
@@ -376,8 +485,11 @@ export class LlmAnalyst implements Analyst {
             apiKey,
             baseUrl: options.baseUrl,
             model: options.model,
-            timeoutMs: options.timeoutMs ?? 20_000,
+            timeoutMs: options.timeoutMs ?? 15_000,
             maxTokens: options.maxTokens ?? 4096,
+            ...((options.model ?? '').includes('gpt-oss')
+              ? { reasoningEffort: 'low' as const }
+              : {}),
             providerLabel: this.name,
             ...(options.fallbackModels ? { fallbackModels: options.fallbackModels } : {}),
             ...(options.extraHeaders ? { extraHeaders: options.extraHeaders } : {}),
@@ -446,6 +558,21 @@ export class LlmAnalyst implements Analyst {
           error: error instanceof Error ? error.message : 'unknown',
         });
         const fallback = await this.fallback.interpret(question, context, history);
+        const highConfidence =
+          (fallback.kind === 'query' && fallback.confidence >= 0.75) ||
+          fallback.kind === 'unsafe' ||
+          fallback.kind === 'chat';
+        if (!highConfidence) {
+          return this.stamp({
+            kind: 'unsupported',
+            confidence: 0,
+            templateId: null,
+            spec: null,
+            rationale:
+              "I couldn't answer that reliably. Try rephrasing with a branch, segment, date range, or one of the suggested questions.",
+            suggestions: fallback.suggestions,
+          });
+        }
         return {
           ...fallback,
           rationale: `${fallback.rationale} The live model was unavailable or returned an unusable plan, so the mock interpreter answered instead.`,

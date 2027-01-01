@@ -44,7 +44,16 @@ const measureSchema = z.enum([
   'avg_transaction_value',
   'customer_count',
 ]);
-const filterFieldSchema = z.enum(['segment', 'branch', 'status', 'date', 'channel', 'city']);
+const filterFieldSchema = z.enum([
+  'segment',
+  'branch',
+  'status',
+  'date',
+  'channel',
+  'city',
+  'customer',
+  'customer_number',
+]);
 const filterOpSchema = z.enum(['eq', 'in', 'gte', 'lte']);
 const listColumnSchema = z.enum([
   'customer_number',
@@ -83,8 +92,8 @@ export const querySpecSchema = z
   .object({
     dataset: datasetSchema,
     intent: z.enum(['aggregate', 'list']).optional(),
-    dimensions: z.array(dimensionSchema).max(3),
-    measures: z.array(measureSchema).max(4),
+    dimensions: z.array(dimensionSchema).max(4),
+    measures: z.array(measureSchema).max(6),
     columns: z.array(listColumnSchema).max(8).optional(),
     filters: z
       .array(
@@ -106,7 +115,7 @@ export const querySpecSchema = z
     limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
     offset: z.number().int().min(0).max(MAX_LIST_OFFSET).optional(),
   })
-  .strict();
+  .strip();
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -128,7 +137,11 @@ function assertAllowedValues(field: string, values: string[], allowed: readonly 
 export function validateQuerySpec(input: unknown): QuerySpec {
   const parsed = querySpecSchema.safeParse(input);
   if (!parsed.success) {
-    throw new QuerySecurityError('Query specification failed validation.');
+    const detail = parsed.error.issues
+      .slice(0, 4)
+      .map((issue) => `${issue.path.join('.') || 'spec'}: ${issue.message}`)
+      .join('; ');
+    throw new QuerySecurityError(`Query specification failed validation. ${detail}`);
   }
 
   const spec = parsed.data as QuerySpec;
@@ -222,6 +235,15 @@ export function validateQuerySpec(input: unknown): QuerySpec {
       const allowed =
         spec.dataset === 'customers' ? ALLOWED_CUSTOMER_STATUSES : ALLOWED_APP_STATUSES;
       assertAllowedValues('status', values, allowed);
+    }
+    if (filter.field === 'customer' || filter.field === 'customer_number') {
+      for (const value of values) {
+        if (value.length < 2 || value.length > 80 || /['";]|--|\/\*/.test(value)) {
+          throw new QuerySecurityError(
+            `Filter value "${value}" is not allowed for ${filter.field}.`,
+          );
+        }
+      }
     }
   }
 

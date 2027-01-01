@@ -101,6 +101,7 @@ export default function App() {
         .map((turn) => ({
           question: turn.question,
           ...(turn.answer?.answerText ? { answerText: turn.answer.answerText } : {}),
+          ...(turn.answer?.spec ? { spec: turn.answer.spec } : {}),
         }));
       const answer = await askQuestion(trimmed, historyTurns);
       setTurns((current) =>

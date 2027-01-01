@@ -208,7 +208,13 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   if (/\bthis year\b|\bcurrent year\b/.test(text)) {
     return { dateFrom: '2026-01-01', dateTo: '2026-12-31' };
   }
-  if (/\blast quarter\b|\bprevious quarter\b/.test(text)) {
+  if (/\blast quarter\b|\bprevious quarter\b|\bq4 2026\b/.test(text)) {
+    return { dateFrom: '2026-10-01', dateTo: '2026-12-31' };
+  }
+  if (/\blast month\b|\bprevious month\b|\bdec(?:ember)? 2026\b/.test(text)) {
+    return { dateFrom: '2026-12-01', dateTo: '2026-12-31' };
+  }
+  if (/\bthis quarter\b|\bcurrent quarter\b/.test(text)) {
     return { dateFrom: '2026-10-01', dateTo: '2026-12-31' };
   }
   return { dateFrom: null, dateTo: null };

@@ -22,6 +22,7 @@ export interface OpenAiCompatibleClientOptions {
   baseUrl: string;
   model: string;
   timeoutMs: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   maxTokens?: number;
   fallbackModels?: string[];
   extraHeaders?: Record<string, string>;
@@ -95,7 +96,8 @@ export function extractCompletionText(payload: ChatCompletionsResponse): string 
   const reasoning =
     (typeof message?.reasoning === 'string' ? message.reasoning : '') ||
     (typeof message?.reasoning_content === 'string' ? message.reasoning_content : '');
-  return reasoning.trim();
+  const trimmed = reasoning.trim();
+  return trimmed.includes('{') ? trimmed : '';
 }
 
 async function postChatCompletions(
@@ -122,6 +124,9 @@ async function postChatCompletions(
   if (jsonMode) {
     body.response_format = { type: 'json_object' };
   }
+  if (options.reasoningEffort) {
+    body.reasoning_effort = options.reasoningEffort;
+  }
 
   try {
     return await fetchImpl(chatCompletionsUrl(options.baseUrl), {
@@ -147,6 +152,13 @@ export class OpenAiCompatibleClient implements ChatClient {
   async complete(messages: ChatMessage[]): Promise<string> {
     const label = this.options.providerLabel ?? 'LLM';
     let response = await postChatCompletions(this.options, messages, true);
+    if (response.status === 429) {
+      for (const delayMs of [400, 1200]) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        response = await postChatCompletions(this.options, messages, true);
+        if (response.status !== 429) break;
+      }
+    }
     if (!response.ok && response.status === 400) {
       const preview = await response.text();
       if (/response_format|json_object|json mode/i.test(preview)) {

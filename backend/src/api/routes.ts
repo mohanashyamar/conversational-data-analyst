@@ -69,6 +69,7 @@ apiRouter.post('/ask', async (req, res, next) => {
     const turns = (history ?? []).map((turn) => ({
       question: turn.question,
       ...(turn.answerText ? { answerText: turn.answerText } : {}),
+      ...(turn.spec && typeof turn.spec === 'object' ? { spec: turn.spec as never } : {}),
     }));
     const { answer, cached } = await answerQuestion(question, turns);
     const body: ApiSuccess<typeof answer> = {

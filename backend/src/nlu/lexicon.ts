@@ -96,6 +96,11 @@ const TYPO_VOCABULARY = [
   'reason',
   'reasons',
   'trend',
+  'channel',
+  'channels',
+  'transaction',
+  'transactions',
+  'total',
 ];
 
 const STEM_MAP: Record<string, string> = {
@@ -197,5 +202,14 @@ export function expandSynonyms(text: string): string {
     .replace(/\bdrop[- ]?offs?\b|\bturn[- ]?downs?\b/g, 'rejection')
     .replace(/\bhow many were turned down\b/g, 'how many were rejected')
     .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
-    .replace(/\bportfolio\b/g, 'customers');
+    .replace(/\bportfolio\b/g, 'customers')
+    .replace(/\bevvalavu\b|\bevvalo\b|\bethana\b|\bkitna\b|\bkitne\b|\bkitni\b/g, 'how many')
+    .replace(/\bennaku\b|\bkaattu\b|\bdikhao\b|\bdikhaiye\b/g, 'show')
+    .replace(/\bshwo\b/g, 'show')
+    .replace(/\btotla\b/g, 'total')
+    .replace(/\btransactoin\b/g, 'transaction')
+    .replace(/\bchannle\b/g, 'channel')
+    .replace(/\bwhch\b/g, 'which')
+    .replace(/\bbrnch\b/g, 'branch')
+    .replace(/\bqtr\b/g, 'quarter');
 }

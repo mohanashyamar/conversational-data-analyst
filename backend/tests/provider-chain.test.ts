@@ -84,6 +84,10 @@ describe('provider chain', () => {
     expect(fallback.kind).toBe('query');
     expect(fallback.templateId).toBe('rejection_rate_by_branch');
     expect(fallback.rationale).toMatch(/mock interpreter/i);
+
+    const low = await mockChain.interpret('something vague about the lobby plants', context);
+    expect(low.kind).toBe('unsupported');
+    expect(low.rationale).toMatch(/couldn't answer that reliably/i);
   });
 
   it('does not execute a provider that returns SQL', async () => {

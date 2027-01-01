@@ -313,6 +313,7 @@ function buildAnswerText(
   }
 
   if (
+    spec.dataset === 'onboarding' &&
     (spec.dimensions.includes('month') ||
       spec.dimensions.includes('quarter') ||
       spec.dimensions.includes('year')) &&
@@ -336,10 +337,11 @@ function buildAnswerText(
   }
 
   if (measure === 'rejection_rate' && spec.dimensions.includes('branch')) {
+    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
     const top = rows[0];
-    return `${String(top?.branch ?? 'The leading branch')} has the highest rejection rate at ${formatPercent(
+    return `${String(top?.branch ?? 'The leading branch')} has the ${direction} rejection rate at ${formatPercent(
       asNumber(top?.rejection_rate),
-    )}. Rates are calculated on decided applications (approved + rejected).`;
+    )}, with ${formatNumber(asNumber(top?.rejected_count))} rejected applications. Rates are calculated on decided applications (approved + rejected).`;
   }
 
   if (
@@ -355,9 +357,45 @@ function buildAnswerText(
 
   if (spec.dimensions.includes('customer')) {
     const top = rows[0];
-    return `${String(top?.customer ?? 'The top customer')} leads with ${formatCurrency(
+    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
+    const count = top?.transaction_count;
+    const countText =
+      count === undefined || count === null
+        ? ''
+        : ` across ${formatNumber(asNumber(count))} transactions`;
+    return `${String(top?.customer ?? 'The top customer')} has the ${direction} transaction value at ${formatCurrency(
       asNumber(top?.transaction_value),
-    )} across ${formatNumber(asNumber(top?.transaction_count))} transactions. The table lists the top ${rows.length} customers.`;
+    )}${countText}. The table lists ${rows.length} customers.`;
+  }
+
+  if (
+    spec.dimensions.includes('segment') &&
+    spec.dimensions.includes('year') &&
+    measure === 'customer_count'
+  ) {
+    const years = [...new Set(rows.map((row) => String(row.year ?? '')))].sort();
+    const latest = years[years.length - 1];
+    const previous = years[years.length - 2];
+    if (latest && previous) {
+      const growth = [...new Set(rows.map((row) => String(row.segment ?? '')))].map((segment) => {
+        const before = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === previous)
+            ?.customer_count,
+        );
+        const after = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === latest)
+            ?.customer_count,
+        );
+        const pct = before === 0 ? 0 : ((after - before) / before) * 100;
+        return { segment, before, after, pct };
+      });
+      const fastest = [...growth].sort((a, b) => b.pct - a.pct)[0];
+      if (fastest) {
+        return `${fastest.segment} grew fastest, from ${formatNumber(fastest.before)} customers in ${previous} to ${formatNumber(
+          fastest.after,
+        )} in ${latest} (${fastest.pct >= 0 ? '+' : ''}${fastest.pct.toFixed(1)}%).`;
+      }
+    }
   }
 
   const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
@@ -376,13 +414,101 @@ function buildAnswerText(
   const leader = rows[0];
   const dimension = spec.dimensions[0];
   if (leader && dimension) {
-    return `${String(leader[dimension])} ranks first for ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
+    return `${String(leader[dimension])} has the ${direction} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
       leader[measure] ?? null,
       MEASURE_FORMAT[measure],
     )}. ${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} included.`;
   }
 
   return `Returned ${rows.length} rows for “${question}”.`;
+}
+
+function collectResultNumbers(
+  rows: QueryRow[],
+  totalCount: number | undefined,
+  spec: QuerySpec,
+): Set<string> {
+  const values = new Set<string>();
+  const add = (value: string | number | null | undefined) => {
+    if (value === null || value === undefined) return;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      values.add(String(value));
+      values.add(String(Math.round(value)));
+      values.add(value.toFixed(1));
+      values.add(value.toFixed(2));
+      values.add(formatNumber(value));
+      values.add(formatNumber(Math.round(value)));
+      values.add(formatPercent(value).replace('%', ''));
+      values.add(formatCurrency(value).replace(/[₹,\s]/g, ''));
+    } else {
+      values.add(String(value));
+    }
+  };
+  for (const row of rows) {
+    for (const value of Object.values(row)) add(value);
+  }
+  add(rows.length);
+  if (totalCount !== undefined) add(totalCount);
+  if (spec.limit !== undefined) add(spec.limit);
+  add(0);
+  add(1);
+  if (spec.dimensions.includes('segment') && spec.dimensions.includes('year')) {
+    const years = [...new Set(rows.map((row) => String(row.year ?? '')))].sort();
+    const latest = years[years.length - 1];
+    const previous = years[years.length - 2];
+    if (latest && previous) {
+      for (const segment of new Set(rows.map((row) => String(row.segment ?? '')))) {
+        const before = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === previous)?.customer_count,
+        );
+        const after = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === latest)?.customer_count,
+        );
+        if (before > 0) add(Number((((after - before) / before) * 100).toFixed(1)));
+      }
+    }
+  }
+  return values;
+}
+
+export function numbersInText(text: string): string[] {
+  return [...text.matchAll(/\d[\d,]*\.?\d*/g)].map((match) => match[0] ?? '');
+}
+
+export function answerNumbersMatchResults(
+  text: string,
+  rows: QueryRow[],
+  spec: QuerySpec,
+  totalCount?: number,
+): boolean {
+  const allowed = collectResultNumbers(rows, totalCount, spec);
+  return numbersInText(text).every((token) => {
+    const compact = token.replace(/,/g, '');
+    return allowed.has(token) || allowed.has(compact) || allowed.has(formatNumber(Number(compact)));
+  });
+}
+
+function templatedAnswer(spec: QuerySpec, rows: QueryRow[], totalCount?: number): string {
+  if (spec.intent === 'list') {
+    return `Showing ${rows.length} of ${totalCount ?? rows.length} records.`;
+  }
+  const measure = spec.measures[0];
+  const row = rows[0];
+  if (!measure || !row) return `Returned ${rows.length} rows.`;
+  if (spec.dimensions.length === 0) {
+    return spec.measures
+      .map(
+        (item) =>
+          `${MEASURE_LABEL[item]} is ${formatValue(row[item] ?? null, MEASURE_FORMAT[item])}`,
+      )
+      .join('. ');
+  }
+  const dimension = spec.dimensions[0];
+  return `${String(row[dimension ?? ''] ?? 'The first row')} is ${formatValue(
+    row[measure] ?? null,
+    MEASURE_FORMAT[measure],
+  )}. ${rows.length} rows are included.`;
 }
 
 function choosePresentations(
@@ -439,11 +565,16 @@ export function presentAnswer(args: {
   const chart = pivotChart(args.spec, args.rows);
   const kpis = buildKpis(args.spec, args.rows);
   const { presentations, defaultPresentation } = choosePresentations(args.spec, kpis, chart);
+  let answerText = buildAnswerText(args.question, args.spec, args.rows, args.totalCount);
+  if (!answerNumbersMatchResults(answerText, args.rows, args.spec, args.totalCount)) {
+    answerText = templatedAnswer(args.spec, args.rows, args.totalCount);
+  }
 
   const answer: AnalystAnswer = {
     status: 'answered',
     question: args.question,
-    answerText: buildAnswerText(args.question, args.spec, args.rows, args.totalCount),
+    answerText,
+    spec: args.spec,
     presentations,
     defaultPresentation,
     explanation: {

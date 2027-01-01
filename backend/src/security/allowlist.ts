@@ -83,8 +83,8 @@ export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
 
 export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
   onboarding: ['segment', 'branch', 'status', 'date', 'city'],
-  transactions: ['segment', 'branch', 'date', 'channel', 'city'],
-  customers: ['segment', 'branch', 'status', 'date', 'city'],
+  transactions: ['segment', 'branch', 'date', 'channel', 'city', 'customer', 'customer_number'],
+  customers: ['segment', 'branch', 'status', 'date', 'city', 'customer', 'customer_number'],
   branches: ['city', 'branch'],
 };
 

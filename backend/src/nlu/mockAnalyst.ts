@@ -20,6 +20,7 @@ import {
 import { questionGuardMessage } from './guards.js';
 import { expandSynonyms } from './lexicon.js';
 import { detectListRequest } from './listing.js';
+import { applyFollowUp, matchSpecialQuestion } from './specials.js';
 import { closestSuggestions } from './suggestions.js';
 import type { Analyst, AnalystContext, Interpretation } from './types.js';
 import type { ConversationTurn } from '@cda/shared';
@@ -411,8 +412,48 @@ export class MockAnalyst implements Analyst {
       };
     }
 
+    const guardMessageEarly = questionGuardMessage(question);
+    if (guardMessageEarly) {
+      return {
+        kind: 'unsupported',
+        confidence: 0.2,
+        templateId: null,
+        spec: null,
+        rationale: guardMessageEarly,
+        suggestions: closestSuggestions(question),
+      };
+    }
+
+    const structuredFollowUp = applyFollowUp(question, history);
+    if (structuredFollowUp) {
+      return {
+        kind: 'query',
+        confidence: structuredFollowUp.confidence,
+        templateId: structuredFollowUp.templateId,
+        spec: structuredFollowUp.spec,
+        rationale: structuredFollowUp.rationale,
+        suggestions: [],
+        provider: 'mock',
+        providerLabel: 'Mock analyst',
+      };
+    }
+
     const followUp = resolveFollowUp(question, history);
     const effectiveQuestion = followUp ?? question;
+
+    const special = matchSpecialQuestion(effectiveQuestion);
+    if (special) {
+      return {
+        kind: 'query',
+        confidence: special.confidence,
+        templateId: special.templateId,
+        spec: special.spec,
+        rationale: special.rationale,
+        suggestions: [],
+        provider: 'mock',
+        providerLabel: 'Mock analyst',
+      };
+    }
 
     const listMatch = detectListRequest(effectiveQuestion);
     if (listMatch) {
@@ -596,10 +637,11 @@ function resolveFollowUp(question: string, history: ConversationTurn[]): string 
   const text = normalizeQuestion(question);
   if (text.length > 48) return null;
   if (
-    /^(and |also |now |what about |same for |last quarter|this year|last year|by segment|by branch|next page|next 50)/.test(
+    /^(and |also |now |what about |same for |last quarter|this year|last year|by segment|by branch|next page|next 50|why)/.test(
       text,
     ) ||
-    /^(retail|sme|corporate) only$/.test(text)
+    /^(retail|sme|corporate) only$/.test(text) ||
+    /\band for (sme|retail|corporate) only\b/.test(text)
   ) {
     return `${previous.question} ${question}`;
   }

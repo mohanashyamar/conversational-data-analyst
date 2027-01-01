@@ -71,6 +71,7 @@ export async function answerQuestion(
       confidence: interpretation.confidence,
       ...providerFields,
     });
+    answer.spec = null;
     cache.set(key, answer);
     return { answer, cached: false };
   }

@@ -60,7 +60,8 @@ export type MeasureId =
   | 'avg_transaction_value'
   | 'customer_count';
 
-export type FilterField = 'segment' | 'branch' | 'status' | 'date' | 'channel' | 'city';
+export type FilterField =
+  'segment' | 'branch' | 'status' | 'date' | 'channel' | 'city' | 'customer' | 'customer_number';
 export type FilterOp = 'eq' | 'in' | 'gte' | 'lte';
 
 export interface QueryFilter {
@@ -193,6 +194,7 @@ export interface AnalystAnswer {
   followUps?: string[];
   provider?: AiProviderId;
   providerLabel?: string;
+  spec?: QuerySpec | null;
 }
 
 export interface SuggestionItem {

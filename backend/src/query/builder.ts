@@ -54,7 +54,12 @@ function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
     dataset === 'transactions' &&
     (spec.dimensions.includes('segment') ||
       spec.dimensions.includes('customer') ||
-      spec.filters.some((filter) => filter.field === 'segment'));
+      spec.filters.some(
+        (filter) =>
+          filter.field === 'segment' ||
+          filter.field === 'customer' ||
+          filter.field === 'customer_number',
+      ));
 
   if (dataset === 'onboarding') {
     return {
@@ -169,6 +174,10 @@ function filterColumn(
       return dataset === 'customers' ? 'c.status' : 'a.status';
     case 'channel':
       return 't.channel';
+    case 'customer':
+      return 'c.full_name';
+    case 'customer_number':
+      return 'c.customer_number';
     case 'date':
       if (!dateColumn) {
         throw new QuerySecurityError('Date filters are not available for this dataset.');

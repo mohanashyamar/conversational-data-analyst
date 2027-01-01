@@ -8,7 +8,6 @@ import { looksLikeSql } from './extract.js';
 import { containsPlaceholder, normalizeCompletionText } from './normalizeCompletion.js';
 import { missingConstraints } from './constraints.js';
 import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
-import { MockAnalyst } from './mockAnalyst.js';
 import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
 import {
   buildPlannerSystemPrompt,
@@ -178,6 +177,24 @@ function coerceSpec(input: unknown): unknown {
     throw new QuerySecurityError('Model output included malformed filters.');
   }
   if (record.orderBy === null) delete record.orderBy;
+  if (record.shareOf === null || record.shareOf === undefined) delete record.shareOf;
+  else if (Array.isArray(record.shareOf)) record.shareOf = { filters: record.shareOf };
+  else if (
+    typeof record.shareOf === 'object' &&
+    record.shareOf !== null &&
+    !Array.isArray((record.shareOf as { filters?: unknown }).filters)
+  ) {
+    delete record.shareOf;
+  }
+  if (
+    typeof record.orderBy === 'object' &&
+    record.orderBy !== null &&
+    !(record.orderBy as { measure?: unknown }).measure &&
+    !(record.orderBy as { dimension?: unknown }).dimension &&
+    !(record.orderBy as { column?: unknown }).column
+  ) {
+    delete record.orderBy;
+  }
   if (typeof record.limit === 'number' && record.limit > 500) record.limit = 500;
   if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);
   if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
@@ -502,7 +519,7 @@ export class LlmAnalyst implements Analyst {
   constructor(options: LlmAnalystOptions = {}) {
     this.name = options.name ?? 'llm';
     this.model = options.model ?? '';
-    this.fallback = options.fallback === undefined ? new MockAnalyst() : options.fallback;
+    this.fallback = options.fallback === undefined ? null : options.fallback;
     this.providerId = options.providerId ?? 'openai-compatible';
     this.providerLabel = options.providerLabel ?? this.name;
     const apiKey = options.apiKey ?? '';
@@ -663,7 +680,8 @@ export class LlmAnalyst implements Analyst {
             confidence: 0,
             templateId: null,
             spec: null,
-            rationale: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
+            rationale:
+              'I could not apply every part of that question safely. Please retry in a few seconds or rephrase it.',
             suggestions: closestSuggestions(question),
           };
         }

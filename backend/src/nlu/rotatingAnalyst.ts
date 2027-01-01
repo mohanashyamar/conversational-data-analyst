@@ -56,6 +56,21 @@ export class RotatingAnalyst implements Analyst {
         return { ...result, providerLabel: model.label };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'provider failed';
+        if (/429|503|rate|unavailable|high demand/i.test(message) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          try {
+            const retried = await analyst.interpret(question, context, history);
+            recordAttempt(model.provider, model.model, {
+              ok: true,
+              latencyMs: Date.now() - started,
+            });
+            return { ...retried, providerLabel: model.label };
+          } catch (retryError) {
+            failures.push(
+              `${model.label}: ${retryError instanceof Error ? retryError.message : message}`,
+            );
+          }
+        }
         failures.push(`${model.label}: ${message}`);
         const paymentRequired = /\b402\b/.test(message);
         const dailyCap = /429/.test(message) && /day|daily|rpd|quota/i.test(message);
@@ -79,28 +94,16 @@ export class RotatingAnalyst implements Analyst {
       }
     }
 
-    const fallback = await this.fallback.interpret(question, context, history);
-    if (failures.length === 0) return fallback;
-    if (
-      (fallback.kind === 'query' && fallback.confidence >= 0.75) ||
-      fallback.kind === 'unsafe' ||
-      fallback.kind === 'chat'
-    ) {
-      return {
-        ...fallback,
-        rationale: `${fallback.rationale} Live providers were unavailable, so the mock interpreter answered instead.`,
-      };
-    }
+    logger.warn('ai_providers_busy', { failures });
     return {
       kind: 'unsupported',
       confidence: 0,
       templateId: null,
       spec: null,
-      rationale:
-        "I couldn't answer that reliably. Try rephrasing with a branch, segment, date range, or one of the suggested questions.",
-      suggestions: fallback.suggestions,
+      rationale: 'AI providers are busy, please retry in a few seconds.',
+      suggestions: [],
       provider: 'mock',
-      providerLabel: 'Mock analyst',
+      providerLabel: 'Unavailable',
     };
   }
 }

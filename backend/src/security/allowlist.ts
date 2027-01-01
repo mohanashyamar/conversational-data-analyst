@@ -76,7 +76,12 @@ export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
     'rejection_rate',
     'approval_rate',
   ],
-  transactions: ['transaction_count', 'transaction_value', 'avg_transaction_value'],
+  transactions: [
+    'transaction_count',
+    'transaction_value',
+    'avg_transaction_value',
+    'customer_count',
+  ],
   customers: ['customer_count'],
   branches: ['customer_count'],
 };
@@ -94,6 +99,8 @@ export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
     'amount',
     'txn_type',
     'region',
+    'status',
+    'weekday',
   ],
   customers: [
     'segment',

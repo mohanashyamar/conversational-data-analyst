@@ -120,9 +120,7 @@ describe('OpenAI-compatible provider', () => {
         },
       },
     });
-    const interpretation = await analyst.interpret('Show monthly transaction volume.', context);
-    expect(interpretation.kind).toBe('query');
-    expect(interpretation.spec).toBeTruthy();
+    await expect(analyst.interpret('Show monthly transaction volume.', context)).rejects.toThrow();
   });
 
   it('rejects off-allow-list JSON before any query is compiled', () => {
@@ -223,12 +221,8 @@ describe('OpenAI-compatible provider', () => {
         fetchImpl,
       }),
     });
-    const interpretation = await analyst.interpret(
-      'Show the top five customers by transaction value.',
-      context,
-    );
-    expect(interpretation.kind).toBe('query');
-    expect(interpretation.templateId).toBe('top_customers_by_transaction_value');
-    expect(interpretation.rationale).toMatch(/mock interpreter/i);
+    await expect(
+      analyst.interpret('Show the top five customers by transaction value.', context),
+    ).rejects.toThrow();
   });
 });

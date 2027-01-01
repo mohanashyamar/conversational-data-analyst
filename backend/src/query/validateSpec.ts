@@ -61,6 +61,7 @@ const filterFieldSchema = z.enum([
   'txn_type',
   'rejection_reason',
   'region',
+  'weekday',
 ]);
 const filterOpSchema = z.enum(['eq', 'in', 'nin', 'gte', 'lte', 'gt', 'lt']);
 const listColumnSchema = z.enum([
@@ -261,6 +262,14 @@ export function validateQuerySpec(input: unknown): QuerySpec {
       continue;
     }
 
+    if (filter.field === 'weekday') {
+      const values = asStringList(filter.value);
+      if (values.some((value) => !['0', '1', '2', '3', '4', '5', '6'].includes(value))) {
+        throw new QuerySecurityError('Weekday filters must use day numbers 0 through 6.');
+      }
+      continue;
+    }
+
     if (filter.field === 'amount') {
       if (
         filter.op !== 'gte' &&
@@ -288,7 +297,9 @@ export function validateQuerySpec(input: unknown): QuerySpec {
     if (filter.field === 'city') assertAllowedValues('city', values, ALLOWED_CITIES);
     if (filter.field === 'status') {
       const allowed =
-        spec.dataset === 'customers' ? ALLOWED_CUSTOMER_STATUSES : ALLOWED_APP_STATUSES;
+        spec.dataset === 'customers' || spec.dataset === 'transactions'
+          ? ALLOWED_CUSTOMER_STATUSES
+          : ALLOWED_APP_STATUSES;
       assertAllowedValues('status', values, allowed);
     }
     if (filter.field === 'txn_type') assertAllowedValues('txn_type', values, ALLOWED_TXN_TYPES);

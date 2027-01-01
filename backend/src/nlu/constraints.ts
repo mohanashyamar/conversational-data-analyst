@@ -47,6 +47,9 @@ export function detectConstraints(question: string): DetectedConstraint[] {
     found.push({ kind: 'txn_type', value: 'credit' });
   }
   if (/\btransfers?\b/.test(text)) found.push({ kind: 'txn_type', value: 'transfer' });
+  if (/\bsaturday|\bsunday|\bweekend/.test(text)) {
+    found.push({ kind: 'weekday', value: '0,6' });
+  }
   const amountMatch = text.match(
     /\b(under|below|less than|over|above|more than|at least|at most)\s+(\d+(?:\.\d+)?)\s*(lakh|lakhs|crore|crores)?/,
   );
@@ -80,7 +83,17 @@ export function alignMeasureIntent(question: string, spec: QuerySpec): QuerySpec
   if (spec.dataset !== 'transactions' || spec.intent === 'list') return spec;
   const countIntent = /\bhow many\b|\bcount\b|\bnumber of\b|\bkitne\b|\bevvalavu\b/.test(text);
   const valueIntent = /\bvalue\b|\bamount\b|\btotal\b|\bvolume\b|\bsum\b/.test(text);
-  if (countIntent && !valueIntent) {
+  if (
+    /\baverage\b|\bavg\b|\bsize\b/.test(text) &&
+    !countIntent &&
+    !spec.dimensions.includes('customer')
+  ) {
+    return { ...spec, measures: ['avg_transaction_value'] };
+  }
+  if (
+    (countIntent || (!valueIntent && !/\baverage\b|\bavg\b|\bsize\b/.test(text))) &&
+    !valueIntent
+  ) {
     return { ...spec, measures: ['transaction_count'] };
   }
   if (
@@ -154,6 +167,9 @@ export function missingConstraints(question: string, spec: QuerySpec): DetectedC
     }
     if (constraint.kind === 'txn_type')
       return !filterValues(spec, 'txn_type').includes(constraint.value);
+    if (constraint.kind === 'weekday') {
+      return !spec.filters.some((filter) => filter.field === 'weekday');
+    }
     if (constraint.kind === 'amount') {
       const [op, raw] = constraint.value.split(':');
       return !spec.filters.some(
@@ -174,12 +190,50 @@ export function missingConstraints(question: string, spec: QuerySpec): DetectedC
   });
 }
 
-export function applyDetectedConstraints(question: string, spec: QuerySpec): QuerySpec {
-  const next: QuerySpec = {
+export function remapDataset(question: string, spec: QuerySpec): QuerySpec {
+  const text = expandSynonyms(normalizeQuestion(question));
+  const constraints = detectConstraints(question);
+  const needsTransactions =
+    constraints.some((item) => ['channel', 'txn_type', 'amount', 'weekday'].includes(item.kind)) ||
+    /\btransaction|\bdebit|\bcredit|\btransfer|\bweekend|\bsaturday|\bsunday/.test(text);
+  if (!needsTransactions || spec.dataset === 'transactions' || spec.dataset === 'onboarding') {
+    return spec;
+  }
+  const wantsCustomers =
+    /\bhow many\b|\bcustomers?\b|\bdifferent\b/.test(text) && !/\btransaction/.test(text);
+  return {
     ...spec,
-    dimensions: [...spec.dimensions],
-    measures: [...spec.measures],
-    filters: [...spec.filters],
+    dataset: 'transactions',
+    measures: wantsCustomers
+      ? ['customer_count']
+      : spec.measures.filter((measure) =>
+            [
+              'transaction_count',
+              'transaction_value',
+              'avg_transaction_value',
+              'customer_count',
+            ].includes(measure),
+          ).length > 0
+        ? spec.measures.filter((measure) =>
+            [
+              'transaction_count',
+              'transaction_value',
+              'avg_transaction_value',
+              'customer_count',
+            ].includes(measure),
+          )
+        : ['transaction_count'],
+    dimensions: spec.dimensions.filter((dimension) => dimension !== 'status'),
+  };
+}
+
+export function applyDetectedConstraints(question: string, spec: QuerySpec): QuerySpec {
+  const remapped = remapDataset(question, spec);
+  const next: QuerySpec = {
+    ...remapped,
+    dimensions: [...remapped.dimensions],
+    measures: [...remapped.measures],
+    filters: [...remapped.filters],
   };
   for (const constraint of missingConstraints(question, next)) {
     if (constraint.kind === 'dateFrom') {
@@ -188,6 +242,8 @@ export function applyDetectedConstraints(question: string, spec: QuerySpec): Que
       next.filters.push({ field: 'date', op: 'lte', value: constraint.value });
     } else if (constraint.kind === 'exclude_segment') {
       next.filters.push({ field: 'segment', op: 'nin', value: [constraint.value] });
+    } else if (constraint.kind === 'weekday') {
+      next.filters.push({ field: 'weekday', op: 'in', value: [0, 6] });
     } else if (constraint.kind === 'amount') {
       const [op, raw] = constraint.value.split(':');
       next.filters.push({

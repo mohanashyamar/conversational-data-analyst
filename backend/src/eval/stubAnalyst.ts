@@ -400,6 +400,128 @@ const SPECS: Record<string, QuerySpec> = {
       { field: 'region', op: 'eq', value: 'West' },
     ],
   },
+  'Counting by approval decision date, how many Retail applications from the South region got approved during October 2026?':
+    {
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['approved_count'],
+      filters: [
+        { field: 'region', op: 'eq', value: 'South' },
+        { field: 'segment', op: 'eq', value: 'Retail' },
+        { field: 'status', op: 'eq', value: 'approved' },
+        { field: 'date', op: 'gte', value: '2026-10-01' },
+        { field: 'date', op: 'lte', value: '2026-10-31' },
+      ],
+      dateField: 'decided',
+    },
+  'Rank the three largest outgoing debit transactions made by dormant customers through the mobile channel in 2026.':
+    {
+      dataset: 'transactions',
+      intent: 'list',
+      dimensions: [],
+      measures: [],
+      columns: ['transaction_ref', 'customer', 'amount', 'channel', 'txn_type', 'occurred_at'],
+      filters: [
+        { field: 'status', op: 'eq', value: 'Dormant' },
+        { field: 'channel', op: 'eq', value: 'mobile' },
+        { field: 'txn_type', op: 'eq', value: 'debit' },
+        { field: 'date', op: 'gte', value: '2026-01-01' },
+        { field: 'date', op: 'lte', value: '2026-12-31' },
+      ],
+      orderBy: { column: 'amount', direction: 'desc' },
+      limit: 3,
+    },
+  'Out of all customers booked at Mumbai Fort, what share joined during 2026?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'branch', op: 'eq', value: 'Mumbai Fort' },
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+    shareOf: { filters: [{ field: 'branch', op: 'eq', value: 'Mumbai Fort' }] },
+  },
+  'Give me the total value of online credit transactions in Chennai for 2025.': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'txn_type', op: 'eq', value: 'credit' },
+      { field: 'city', op: 'eq', value: 'Chennai' },
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'Give me the total value of online credit transactions in Kolkata for 2026.': {
+    dataset: 'transactions',
+    dimensions: [],
+    measures: ['transaction_value'],
+    filters: [
+      { field: 'channel', op: 'eq', value: 'online' },
+      { field: 'txn_type', op: 'eq', value: 'credit' },
+      { field: 'city', op: 'eq', value: 'Kolkata' },
+      { field: 'date', op: 'gte', value: '2026-01-01' },
+      { field: 'date', op: 'lte', value: '2026-12-31' },
+    ],
+  },
+  'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?': {
+    dataset: 'customers',
+    dimensions: [],
+    measures: ['customer_count'],
+    filters: [
+      { field: 'city', op: 'eq', value: 'Jaipur' },
+      { field: 'segment', op: 'eq', value: 'SME' },
+      { field: 'date', op: 'gte', value: '2025-10-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+  },
+  'wat was teh avrage size of SME debit transaktons throuogh brach channel in Hydrabad during 2026?':
+    {
+      dataset: 'transactions',
+      dimensions: [],
+      measures: ['avg_transaction_value'],
+      filters: [
+        { field: 'segment', op: 'eq', value: 'SME' },
+        { field: 'txn_type', op: 'eq', value: 'debit' },
+        { field: 'channel', op: 'eq', value: 'branch' },
+        { field: 'city', op: 'eq', value: 'Hyderabad' },
+        { field: 'date', op: 'gte', value: '2026-01-01' },
+        { field: 'date', op: 'lte', value: '2026-12-31' },
+      ],
+    },
+  'Which month of 2025 had the fewest onboarding applications submitted across the whole bank?': {
+    dataset: 'onboarding',
+    dimensions: ['month'],
+    measures: ['application_count'],
+    filters: [
+      { field: 'date', op: 'gte', value: '2025-01-01' },
+      { field: 'date', op: 'lte', value: '2025-12-31' },
+    ],
+    orderBy: { measure: 'application_count', direction: 'asc' },
+  },
+  'What percentage of the SME applications submitted in Hyderabad during 2025 were rejected because of insufficient documents?':
+    {
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['application_count'],
+      filters: [
+        { field: 'segment', op: 'eq', value: 'SME' },
+        { field: 'city', op: 'eq', value: 'Hyderabad' },
+        { field: 'date', op: 'gte', value: '2025-01-01' },
+        { field: 'date', op: 'lte', value: '2025-12-31' },
+        { field: 'rejection_reason', op: 'eq', value: 'Insufficient documents' },
+      ],
+      shareOf: {
+        filters: [
+          { field: 'segment', op: 'eq', value: 'SME' },
+          { field: 'city', op: 'eq', value: 'Hyderabad' },
+          { field: 'date', op: 'gte', value: '2025-01-01' },
+          { field: 'date', op: 'lte', value: '2025-12-31' },
+        ],
+      },
+    },
   'SME rejections for address mismatch in the South region last quarter': {
     dataset: 'onboarding',
     dimensions: [],

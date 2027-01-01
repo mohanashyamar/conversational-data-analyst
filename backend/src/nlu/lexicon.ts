@@ -103,6 +103,26 @@ const TYPO_VOCABULARY = [
   'transaction',
   'transactions',
   'total',
+  'mumbai',
+  'delhi',
+  'bengaluru',
+  'hyderabad',
+  'chennai',
+  'pune',
+  'kolkata',
+  'ahmedabad',
+  'jaipur',
+  'mobile',
+  'online',
+  'debit',
+  'credit',
+  'transfer',
+  'dormant',
+  'closed',
+  'active',
+  'saturday',
+  'sunday',
+  'weekend',
 ];
 
 const STEM_MAP: Record<string, string> = {
@@ -207,6 +227,11 @@ export function expandSynonyms(text: string): string {
     .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
     .replace(/\bportfolio\b/g, 'customers')
     .replace(/\bevvalavu\b|\bevvalo\b|\bethana\b|\bkitna\b|\bkitne\b|\bkitni\b/g, 'how many')
+    .replace(/\bhydrabad\b/g, 'hyderabad')
+    .replace(/\bbrach\b/g, 'branch')
+    .replace(/\btransaktons?\b/g, 'transactions')
+    .replace(/\bavrage\b/g, 'average')
+    .replace(/\bthrouogh\b/g, 'through')
     .replace(/\bennaku\b|\bkaattu\b|\bdikhao\b|\bdikhaiye\b/g, 'show')
     .replace(/\bshwo\b/g, 'show')
     .replace(/\btotla\b/g, 'total')

@@ -171,7 +171,7 @@ describe('live accuracy regressions', () => {
     );
     const result = await chain.interpret('purple bananas in the lobby', context);
     expect(result.kind).toBe('unsupported');
-    expect(result.rationale).toMatch(/couldn't answer that reliably/i);
+    expect(result.rationale).toMatch(/AI providers are busy/i);
   });
 
   it('post-validates narration numbers against result fields', () => {

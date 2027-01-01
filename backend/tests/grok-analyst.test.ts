@@ -101,31 +101,22 @@ describe('Grok analyst', () => {
         },
       },
     });
-    const interpretation = await analyst.interpret('Show monthly transaction volume.', context);
+    await expect(analyst.interpret('Show monthly transaction volume.', context)).rejects.toThrow();
     expect(calls).toBe(2);
-    expect(interpretation.kind).toBe('query');
-    expect(interpretation.spec).toBeTruthy();
-    expect(interpretation.rationale).toMatch(/mock interpreter/i);
   });
 
   it('falls back after oversized model output', async () => {
     const analyst = new GrokAnalyst({
       client: clientReturning(`{"kind":"query","spec":${'x'.repeat(9000)}}`),
     });
-    const interpretation = await analyst.interpret('Show monthly transaction volume.', context);
-    expect(interpretation.kind).toBe('query');
-    expect(interpretation.spec).toBeTruthy();
+    await expect(analyst.interpret('Show monthly transaction volume.', context)).rejects.toThrow();
   });
 
   it('never compiles SQL emitted by the model', async () => {
     const analyst = new GrokAnalyst({
       client: clientReturning('SELECT * FROM customers'),
     });
-    const interpretation = await analyst.interpret('list customers', context);
-    expect(interpretation.spec?.intent).toBe('list');
-    const compiled = compileQuery(interpretation.spec);
-    expect(compiled.sql.toLowerCase()).not.toContain('select * from customers');
-    expect(compiled.sql).toContain('?');
+    await expect(analyst.interpret('list customers', context)).rejects.toThrow();
   });
 
   it('rejects unknown tables, columns, and values', () => {
@@ -177,8 +168,7 @@ describe('Grok analyst', () => {
         }),
       ),
     });
-    const interpretation = await analyst.interpret('Show customer salaries', context);
-    expect(interpretation.spec?.dimensions ?? []).not.toContain('salary');
+    await expect(analyst.interpret('Show customer salaries', context)).rejects.toThrow();
   });
 
   it('accepts a validated clarify response and does not execute a spec', () => {

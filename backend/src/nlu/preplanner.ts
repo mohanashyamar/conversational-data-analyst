@@ -5,7 +5,7 @@ import { expandSynonyms } from './lexicon.js';
 import { applyFollowUp, matchSpecialQuestion } from './specials.js';
 import type { ConversationTurn } from '@cda/shared';
 import type { Interpretation } from './types.js';
-import { applyDetectedConstraints, missingConstraints } from './constraints.js';
+import { applyDetectedConstraints, missingConstraints, remapDataset } from './constraints.js';
 import { fullyConsumed } from './tokenCoverage.js';
 import { alignMeasureIntent } from './constraints.js';
 import { alignPlan } from './alignPlan.js';
@@ -67,7 +67,10 @@ function covered(question: string, interpretation: Interpretation | null): Inter
   if (!interpretation.templateId || !OWNED_TEMPLATES.has(interpretation.templateId)) return null;
   const spec = alignPlan(
     question,
-    alignMeasureIntent(question, applyDetectedConstraints(question, interpretation.spec)),
+    alignMeasureIntent(
+      question,
+      applyDetectedConstraints(question, remapDataset(question, interpretation.spec)),
+    ),
   );
   if (missingConstraints(question, spec).length > 0) return null;
   if (!fullyConsumed(question, spec)) return null;
@@ -324,12 +327,13 @@ export function preplanQuestion(
 
 function genericConstraintPlan(question: string): Interpretation | null {
   const text = textOf(question);
-  const wantsValue = /\btransaction|value|volume\b/.test(text);
+  const wantsValue =
+    /\btransaction|value|volume|debit|credit|transfer|atm|weekend|saturday|sunday\b/.test(text);
   const wantsCustomers = /\bcustomer/.test(text);
   const wantsApplications = /\bapplication|onboarding|reject/.test(text);
   if (!wantsValue && !wantsCustomers && !wantsApplications) return null;
   if (
-    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b|\bpercent(?:age)?\b|\bgroup/.test(
+    /\bhow many\b|\bkitne\b|\bcount\b|\btotal\b|\bvalue\b|\bsum\b|\baverage\b|\bamount\b|\bpercent(?:age)?\b|\bgroup|\bdebit|\bweekend|\bsaturday|\bsunday|\bshare/.test(
       text,
     ) === false
   ) {

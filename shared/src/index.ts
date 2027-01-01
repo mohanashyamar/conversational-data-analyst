@@ -72,7 +72,8 @@ export type FilterField =
   | 'amount'
   | 'txn_type'
   | 'rejection_reason'
-  | 'region';
+  | 'region'
+  | 'weekday';
 export type FilterOp = 'eq' | 'in' | 'nin' | 'gte' | 'lte' | 'gt' | 'lt';
 export type DateField = 'submitted' | 'decided' | 'onboarded' | 'occurred';
 

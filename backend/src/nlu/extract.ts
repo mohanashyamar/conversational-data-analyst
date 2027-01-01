@@ -178,6 +178,21 @@ function extractDates(text: string): { dateFrom: string | null; dateTo: string |
   const ranged = extractDateRange(text);
   if (ranged) return ranged;
 
+  const monthRange = text.match(
+    /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b\s+(?:to|se|through|until|-)\s+\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/,
+  );
+  const rangeYear = text.match(/(?<!-)(?<!\d)(2025|2026)\b/)?.[1];
+  if (monthRange?.[1] && monthRange[2] && rangeYear) {
+    const start = monthNumber(monthRange[1]);
+    const end = monthNumber(monthRange[2]);
+    if (start && end) {
+      return {
+        dateFrom: `${rangeYear}-${start}-01`,
+        dateTo: lastDayOfMonth(rangeYear, end),
+      };
+    }
+  }
+
   const years = [...text.matchAll(/(?<!-)(?<!\d)(2025|2026)\b/g)].map((match) => match[1]);
   const yearMatch = text.match(/(?<!-)(?<!\d)(2025|2026)\b/);
   const year = yearMatch?.[1] ?? null;

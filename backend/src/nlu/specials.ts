@@ -74,6 +74,8 @@ export function applyFollowUp(question: string, history: ConversationTurn[]): Sp
         measures: ['rejected_count'],
         filters: previous.spec.filters.filter((filter) => filter.field !== 'status'),
         orderBy: { measure: 'rejected_count', direction: 'desc' },
+        ...(previous.spec.dateField ? { dateField: previous.spec.dateField } : {}),
+        ...(previous.spec.limit ? { limit: previous.spec.limit } : {}),
       },
     };
   }
@@ -216,7 +218,7 @@ export function matchSpecialQuestion(question: string): SpecialMatch | null {
   if (
     /\baverage transaction\b/.test(text) &&
     /\bcustomer/.test(text) &&
-    /\btop\b|\bhighest\b|\brank|\b\d\b/.test(text)
+    /\btop\b|\brank|\b\d+\s+customers?\b|\bcustomers?\s+with the highest\b/.test(text)
   ) {
     return {
       templateId: 'top_avg_customers',

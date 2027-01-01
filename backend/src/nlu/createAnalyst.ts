@@ -145,7 +145,7 @@ export function createAnalyst(): Analyst {
     };
   }
   const models = listConfiguredModels().filter((model) => isQualified(model.provider, model.model));
-  if (models.length > 0) return new RotatingAnalyst(models, new MockAnalyst());
+  if (models.length > 0) return new RotatingAnalyst(models);
   return createAnalystFromProviders(config.aiProviders);
 }
 

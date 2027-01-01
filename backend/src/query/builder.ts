@@ -45,6 +45,13 @@ const MEASURE_SQL: Record<MeasureId, string> = {
   customer_count: 'COUNT(*)',
 };
 
+function measureSql(dataset: DatasetId, measure: MeasureId): string {
+  if (dataset === 'transactions' && measure === 'customer_count') {
+    return 'COUNT(DISTINCT c.id)';
+  }
+  return MEASURE_SQL[measure];
+}
+
 function dateColumnFor(
   dataset: DatasetId,
   spec: QuerySpec,
@@ -74,8 +81,10 @@ function datasetPlan(dataset: DatasetId, spec: QuerySpec): DatasetPlan {
         (filter) =>
           filter.field === 'segment' ||
           filter.field === 'customer' ||
-          filter.field === 'customer_number',
-      ));
+          filter.field === 'customer_number' ||
+          filter.field === 'status',
+      ) ||
+      spec.measures.includes('customer_count'));
 
   if (dataset === 'onboarding') {
     return {
@@ -187,7 +196,7 @@ function filterColumn(
     case 'city':
       return 'b.city';
     case 'status':
-      return dataset === 'customers' ? 'c.status' : 'a.status';
+      return dataset === 'customers' || dataset === 'transactions' ? 'c.status' : 'a.status';
     case 'channel':
       return 't.channel';
     case 'customer':
@@ -202,6 +211,11 @@ function filterColumn(
       return 'a.rejection_reason';
     case 'region':
       return 'b.region';
+    case 'weekday':
+      if (!dateColumn) {
+        throw new QuerySecurityError('Weekday filters are not available for this dataset.');
+      }
+      return `CAST(strftime('%w', ${dateColumn}) AS INTEGER)`;
     case 'date':
       if (!dateColumn) {
         throw new QuerySecurityError('Date filters are not available for this dataset.');
@@ -457,7 +471,7 @@ export function compileQuery(input: unknown): CompiledQuery {
   }
 
   for (const measure of spec.measures) {
-    const expr = MEASURE_SQL[measure];
+    const expr = measureSql(spec.dataset, measure);
     if (!expr) {
       throw new QuerySecurityError(`Measure "${measure}" is not allow-listed.`);
     }

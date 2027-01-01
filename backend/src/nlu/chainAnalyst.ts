@@ -60,28 +60,19 @@ export class ChainAnalyst implements Analyst {
       }
     }
 
-    const fallback = await this.fallback.interpret(question, context, history);
-    if (failures.length === 0) return fallback;
-    const highConfidence =
-      (fallback.kind === 'query' && fallback.confidence >= 0.75) ||
-      fallback.kind === 'unsafe' ||
-      fallback.kind === 'chat';
-    if (highConfidence) {
-      return {
-        ...fallback,
-        rationale: `${fallback.rationale} Live providers were unavailable, so the mock interpreter answered instead.`,
-      };
+    if (failures.length === 0) {
+      return this.fallback.interpret(question, context, history);
     }
+    logger.warn('ai_providers_busy', { failures });
     return {
       kind: 'unsupported',
       confidence: 0,
       templateId: null,
       spec: null,
-      rationale:
-        "I couldn't answer that reliably. Try rephrasing with a branch, segment, date range, or one of the suggested questions.",
-      suggestions: fallback.suggestions,
+      rationale: 'AI providers are busy, please retry in a few seconds.',
+      suggestions: [],
       provider: 'mock',
-      providerLabel: 'Mock analyst',
+      providerLabel: 'Unavailable',
     };
   }
 }

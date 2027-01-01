@@ -225,4 +225,76 @@ export const STRICT_CASES: EvalCase[] = [
     sql: '',
     kind: 'refuse',
   },
+  {
+    id: 'x1-south-retail-approved-oct',
+    question:
+      'Counting by approval decision date, how many Retail applications from the South region got approved during October 2026?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.region = 'South' AND a.segment = 'Retail' AND a.status = 'approved' AND a.decided_at >= '2026-10-01' AND a.decided_at <= '2026-10-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x2-dormant-mobile-debits',
+    question:
+      'Rank the three largest outgoing debit transactions made by dormant customers through the mobile channel in 2026.',
+    sql: `SELECT t.amount AS n FROM transactions t JOIN customers c ON c.id = t.customer_id WHERE c.status = 'Dormant' AND t.channel = 'mobile' AND t.txn_type = 'debit' AND t.occurred_at >= '2026-01-01' AND t.occurred_at <= '2026-12-31' ORDER BY t.amount DESC LIMIT 1`,
+    kind: 'answer',
+  },
+  {
+    id: 'x3-mumbai-fort-share',
+    question: 'Out of all customers booked at Mumbai Fort, what share joined during 2026?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.name = 'Mumbai Fort' AND c.onboarded_at >= '2026-01-01' AND c.onboarded_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x4-chennai-online-credit-2025',
+    question: 'Give me the total value of online credit transactions in Chennai for 2025.',
+    sql: `SELECT ROUND(SUM(t.amount), 2) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'online' AND t.txn_type = 'credit' AND b.city = 'Chennai' AND t.occurred_at >= '2025-01-01' AND t.occurred_at <= '2025-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x5-kolkata-online-credit-2026',
+    question: 'Give me the total value of online credit transactions in Kolkata for 2026.',
+    sql: `SELECT ROUND(SUM(t.amount), 2) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE t.channel = 'online' AND t.txn_type = 'credit' AND b.city = 'Kolkata' AND t.occurred_at >= '2026-01-01' AND t.occurred_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x6-jaipur-sme-oct-dec',
+    question: 'Jaipur branch mein 2025 ke October se December tak kitne naye SME customers aaye?',
+    sql: `SELECT COUNT(*) AS n FROM customers c JOIN branches b ON b.id = c.branch_id WHERE b.city = 'Jaipur' AND c.segment = 'SME' AND c.onboarded_at >= '2025-10-01' AND c.onboarded_at <= '2025-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x7-west-corporate-identity',
+    question:
+      'West region-ல 2026 Q1-ல corporate applications-ல failed identity verification காரணமாக எத்தனை reject ஆச்சு?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.region = 'West' AND a.segment = 'Corporate' AND a.status = 'rejected' AND a.rejection_reason = 'Failed identity verification' AND a.submitted_at >= '2026-01-01' AND a.submitted_at <= '2026-03-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x8-hyderabad-sme-branch-debit',
+    question:
+      'wat was teh avrage size of SME debit transaktons throuogh brach channel in Hydrabad during 2026?',
+    sql: `SELECT ROUND(AVG(t.amount), 2) AS n FROM transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id WHERE c.segment = 'SME' AND t.txn_type = 'debit' AND t.channel = 'branch' AND b.city = 'Hyderabad' AND t.occurred_at >= '2026-01-01' AND t.occurred_at <= '2026-12-31'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x9-fewest-month-2025',
+    question:
+      'Which month of 2025 had the fewest onboarding applications submitted across the whole bank?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications WHERE submitted_at >= '2025-02-01' AND submitted_at <= '2025-02-28'`,
+    kind: 'answer',
+  },
+  {
+    id: 'x10-weekend-feb-2026',
+    question: 'How many transactions took place on Saturdays or Sundays in February 2026?',
+    sql: `SELECT COUNT(*) AS n FROM transactions WHERE occurred_at >= '2026-02-01' AND occurred_at <= '2026-02-28' AND CAST(strftime('%w', occurred_at) AS INTEGER) IN (0, 6)`,
+    kind: 'answer',
+  },
+  {
+    id: 'n3-hyderabad-sme-share',
+    question:
+      'What percentage of the SME applications submitted in Hyderabad during 2025 were rejected because of insufficient documents?',
+    sql: `SELECT COUNT(*) AS n FROM onboarding_applications a JOIN branches b ON b.id = a.branch_id WHERE b.city = 'Hyderabad' AND a.segment = 'SME' AND a.status = 'rejected' AND a.rejection_reason = 'Insufficient documents' AND a.submitted_at >= '2025-01-01' AND a.submitted_at <= '2025-12-31'`,
+    kind: 'answer',
+  },
 ];

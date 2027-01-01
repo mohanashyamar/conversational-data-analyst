@@ -81,13 +81,12 @@ describe('provider chain', () => {
       'Which branches have the highest rejection rate?',
       context,
     );
-    expect(fallback.kind).toBe('query');
-    expect(fallback.templateId).toBe('rejection_rate_by_branch');
-    expect(fallback.rationale).toMatch(/mock interpreter/i);
+    expect(fallback.kind).toBe('unsupported');
+    expect(fallback.rationale).toMatch(/AI providers are busy/i);
 
     const low = await mockChain.interpret('something vague about the lobby plants', context);
     expect(low.kind).toBe('unsupported');
-    expect(low.rationale).toMatch(/couldn't answer that reliably/i);
+    expect(low.rationale).toMatch(/AI providers are busy/i);
   });
 
   it('does not execute a provider that returns SQL', async () => {

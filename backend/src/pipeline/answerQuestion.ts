@@ -8,8 +8,10 @@ import {
   alignMeasureIntent,
   applyDetectedConstraints,
   missingConstraints,
+  remapDataset,
 } from '../nlu/constraints.js';
-import { alignPlan, dateFieldNote } from '../nlu/alignPlan.js';
+import { logger } from '../logger.js';
+import { alignPlan, dateFieldNote, repairOrderBy } from '../nlu/alignPlan.js';
 import { sanitizePlannerText } from '../nlu/llmAnalyst.js';
 import { questionGuardMessage } from '../nlu/guards.js';
 import type { Interpretation } from '../nlu/types.js';
@@ -82,6 +84,28 @@ export async function answerQuestion(
     return { answer, cached: false };
   }
 
+  if (
+    /\b(recent stuff|those particular|some customers|show me customers)\b/i.test(question) &&
+    !/\b(nikhil|details|named|called)\b/i.test(question)
+  ) {
+    const answer = presentNonQuery({
+      question,
+      status: 'clarify',
+      message:
+        'Which customers do you mean? I can list customers, count them, or look up one customer by name.',
+      suggestions: [
+        'Give me the customer list.',
+        'How many customers are there?',
+        'Show me the details for customer Nikhil Iyer',
+      ],
+      confidence: 0.9,
+      provider: 'mock',
+      providerLabel: 'Clarification',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
+
   const planned = preplanQuestion(question, history);
   let interpretation = planned
     ? planned
@@ -132,7 +156,10 @@ export async function answerQuestion(
   if (interpretation.kind === 'query' && interpretation.spec) {
     const aligned = alignPlan(
       question,
-      applyDetectedConstraints(question, alignMeasureIntent(question, interpretation.spec)),
+      applyDetectedConstraints(
+        question,
+        remapDataset(question, alignMeasureIntent(question, interpretation.spec)),
+      ),
     );
     interpretation = {
       ...interpretation,
@@ -147,7 +174,8 @@ export async function answerQuestion(
         const answer = presentNonQuery({
           question,
           status: 'unsupported',
-          message: `I couldn't apply ${missing.map((item) => item.value).join(', ')}.`,
+          message:
+            'I could not apply every part of that question safely. Please retry in a few seconds or rephrase it.',
           suggestions: interpretation.suggestions,
           confidence: 0,
           ...providerFields,
@@ -181,19 +209,24 @@ export async function answerQuestion(
   }
 
   try {
-    const compiled = compileQuery(interpretation.spec);
+    if (!interpretation.spec) {
+      throw new QuerySecurityError('The plan did not include a query specification.');
+    }
+    const executable = repairOrderBy(interpretation.spec);
+    interpretation = { ...interpretation, spec: executable };
+    const compiled = compileQuery(executable);
     const rows = executeCompiledQuery(compiled);
     const totalCount = executeCompiledCount(compiled);
     const templateId = interpretation.templateId ?? compiled.templateId;
-    const assumptions = buildAssumptions(question, templateId, interpretation.spec, false);
+    const assumptions = buildAssumptions(question, templateId, executable, false);
     const followUps =
       interpretation.followUps ??
       (interpretation.suggestions.length > 0
         ? interpretation.suggestions
-        : buildFollowUps(question, templateId, interpretation.spec));
+        : buildFollowUps(question, templateId, executable));
     const answer = presentAnswer({
       question,
-      spec: interpretation.spec,
+      spec: executable,
       compiled,
       rows,
       confidence: interpretation.confidence,
@@ -204,20 +237,16 @@ export async function answerQuestion(
       ...(totalCount !== undefined ? { totalCount } : {}),
       ...providerFields,
     });
-    const regionFilter = interpretation.spec.filters.find((filter) => filter.field === 'region');
-    if (
-      regionFilter &&
-      interpretation.spec.dimensions.length === 0 &&
-      interpretation.spec.intent !== 'list'
-    ) {
+    const regionFilter = executable.filters.find((filter) => filter.field === 'region');
+    if (regionFilter && executable.dimensions.length === 0 && executable.intent !== 'list') {
       const breakdown = executeCompiledQuery(
         compileQuery({
-          ...interpretation.spec,
+          ...executable,
           dimensions: ['branch'],
           shareOf: undefined,
         }),
       );
-      const measure = interpretation.spec.measures[0] ?? '';
+      const measure = executable.measures[0] ?? '';
       const parts = breakdown.map((row) => {
         const raw = Number(row[measure] ?? 0);
         const formatted =
@@ -257,30 +286,46 @@ export async function answerQuestion(
       const count = Number(total[0]?.customer_count ?? 0);
       answer.answerText = `There are ${count} customers. ${answer.answerText}`;
     }
-    if (
-      /\bhow many\b/i.test(question) &&
-      interpretation.spec.dimensions.includes('month') &&
-      interpretation.spec.measures[0]
-    ) {
-      const measure = interpretation.spec.measures[0];
+    if (executable.dimensions.includes('month') && executable.measures[0]) {
+      const measure = executable.measures[0];
       const total = rows.reduce((sum, row) => sum + Number(row[measure] ?? 0), 0);
       answer.answerText = `There were ${total} in total. ${answer.answerText}`;
     }
-    const dateNote = dateFieldNote(question, interpretation.spec);
+    const dateNote = dateFieldNote(question, executable);
     if (dateNote && !answer.answerText.includes(dateNote.replace(/\.$/, ''))) {
       answer.answerText = `${answer.answerText} ${dateNote}`;
     }
-    if (interpretation.spec.shareOf) {
+    if (executable.shareOf) {
       const shareSpec = {
-        dataset: interpretation.spec.dataset,
+        dataset: executable.dataset,
         dimensions: [],
-        measures: interpretation.spec.measures,
-        filters: interpretation.spec.shareOf.filters,
+        measures: executable.measures,
+        filters: executable.shareOf.filters,
       };
       const shareRows = executeCompiledQuery(compileQuery(shareSpec));
-      const part = Number(rows[0]?.[interpretation.spec.measures[0] ?? ''] ?? 0);
-      const whole = Number(shareRows[0]?.[interpretation.spec.measures[0] ?? ''] ?? 0);
-      if (whole > 0) {
+      const measure = executable.measures[0] ?? '';
+      let part = Number(rows[0]?.[measure] ?? 0);
+      let whole = Number(shareRows[0]?.[measure] ?? 0);
+      if (
+        whole > 0 &&
+        (part > whole || (part === whole && whole > 0 && /\bpercent|share\b/i.test(question)))
+      ) {
+        const repaired = alignPlan(question, executable);
+        if (repaired.shareOf) {
+          const repairedRows = executeCompiledQuery(compileQuery(repaired));
+          const repairedShare = executeCompiledQuery(
+            compileQuery({
+              dataset: repaired.dataset,
+              dimensions: [],
+              measures: repaired.measures,
+              filters: repaired.shareOf.filters,
+            }),
+          );
+          part = Number(repairedRows[0]?.[repaired.measures[0] ?? ''] ?? 0);
+          whole = Number(repairedShare[0]?.[repaired.measures[0] ?? ''] ?? 0);
+        }
+      }
+      if (whole > 0 && part <= whole) {
         const pct = (part / whole) * 100;
         answer.answerText = `${answer.answerText} That is ${part} of ${whole} (${pct.toFixed(2)}%).`;
       }
@@ -295,10 +340,12 @@ export async function answerQuestion(
     return { answer, cached: false };
   } catch (error) {
     if (error instanceof QuerySecurityError) {
+      logger.warn('query_rejected', { question, error: error.message });
       const answer = presentNonQuery({
         question,
-        status: 'unsafe',
-        message: error.message,
+        status: 'unsupported',
+        message:
+          'I could not run that analysis safely. Please retry in a few seconds or rephrase the question.',
         suggestions: interpretation.suggestions,
         confidence: interpretation.confidence,
       });

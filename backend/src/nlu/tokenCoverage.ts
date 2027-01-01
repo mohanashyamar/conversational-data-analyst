@@ -83,15 +83,31 @@ function addTokens(target: Set<string>, values: Array<string | number>): void {
 
 export function leftoverTokens(question: string, spec?: QuerySpec): string[] {
   const text = expandSynonyms(normalizeQuestion(question));
-  const consumed = new Set<string>([
-    ...STOPWORDS,
-    ...CITY_CATALOG.map((city) => city.toLowerCase()),
-    'bangalore',
-    'bombay',
-    'madras',
-    'calcutta',
-    ...BRANCH_CATALOG.flatMap((branch) => branch.aliases.flatMap((alias) => alias.split(' '))),
-  ]);
+  const consumed = new Set<string>([...STOPWORDS, 'bangalore', 'bombay', 'madras', 'calcutta']);
+
+  if (spec) {
+    for (const city of CITY_CATALOG) {
+      if (
+        spec.filters.some(
+          (filter) =>
+            filter.field === 'city' && String(filter.value).toLowerCase() === city.toLowerCase(),
+        ) ||
+        spec.dimensions.includes('city')
+      ) {
+        consumed.add(city.toLowerCase());
+      }
+    }
+    for (const branch of BRANCH_CATALOG) {
+      const used = spec.filters.some(
+        (filter) => filter.field === 'branch' && String(filter.value) === branch.name,
+      );
+      if (used || spec.dimensions.includes('branch')) {
+        for (const alias of branch.aliases) {
+          for (const part of alias.split(' ')) consumed.add(part);
+        }
+      }
+    }
+  }
 
   if (spec) {
     for (const word of DATASET_WORDS[spec.dataset]) consumed.add(word);
@@ -169,6 +185,15 @@ export function leftoverTokens(question: string, spec?: QuerySpec): string[] {
       consumed.add('percentage');
       consumed.add('percent');
       consumed.add('share');
+    }
+    if (spec.filters.some((filter) => filter.field === 'weekday')) {
+      consumed.add('saturday');
+      consumed.add('sundays');
+      consumed.add('sunday');
+      consumed.add('saturdays');
+      consumed.add('weekend');
+      consumed.add('took');
+      consumed.add('place');
     }
     if (spec.dateField === 'decided') {
       consumed.add('decided');

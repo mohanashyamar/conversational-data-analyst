@@ -1,6 +1,11 @@
-import type { ClarificationCandidate, QuerySpec } from '@cda/shared';
+import type {
+  AiProviderId,
+  ClarificationCandidate,
+  ConversationTurn,
+  QuerySpec,
+} from '@cda/shared';
 
-export type InterpretationKind = 'query' | 'unsupported' | 'unsafe' | 'clarify';
+export type InterpretationKind = 'query' | 'unsupported' | 'unsafe' | 'clarify' | 'chat';
 
 export interface Interpretation {
   kind: InterpretationKind;
@@ -12,6 +17,8 @@ export interface Interpretation {
   assumptions?: string[];
   candidates?: ClarificationCandidate[];
   followUps?: string[];
+  provider?: AiProviderId;
+  providerLabel?: string;
 }
 
 export interface AnalystContext {
@@ -21,5 +28,19 @@ export interface AnalystContext {
 
 export interface Analyst {
   readonly name: string;
-  interpret(question: string, context: AnalystContext): Promise<Interpretation>;
+  interpret(
+    question: string,
+    context: AnalystContext,
+    history?: ConversationTurn[],
+  ): Promise<Interpretation>;
+}
+
+export class AnalystProviderError extends Error {
+  constructor(
+    message: string,
+    readonly retryable = true,
+  ) {
+    super(message);
+    this.name = 'AnalystProviderError';
+  }
 }

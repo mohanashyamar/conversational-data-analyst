@@ -69,6 +69,25 @@ describe('query builder allow-list', () => {
     ).toThrow(QuerySecurityError);
   });
 
+  it('compiles a parameterized customer list with a count query', () => {
+    const compiled = compileQuery({
+      dataset: 'customers',
+      intent: 'list',
+      dimensions: [],
+      measures: [],
+      columns: ['customer_number', 'full_name', 'segment', 'status'],
+      filters: [{ field: 'segment', op: 'eq', value: 'Retail' }],
+      limit: 50,
+      offset: 0,
+    });
+    expect(compiled.sql.toLowerCase().startsWith('select')).toBe(true);
+    expect(compiled.sql).toContain('LIMIT ? OFFSET ?');
+    expect(compiled.sql).not.toContain('Retail');
+    expect(compiled.params).toEqual(['Retail', 50, 0]);
+    expect(compiled.countSql).toContain('COUNT(*)');
+    expect(compiled.countParams).toEqual(['Retail']);
+  });
+
   it('parameterizes branch filters instead of interpolating names', () => {
     const compiled = compileQuery({
       dataset: 'onboarding',

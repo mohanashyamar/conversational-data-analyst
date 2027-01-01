@@ -73,6 +73,9 @@ export function looksLikeSql(question: string): boolean {
   ) {
     return true;
   }
+  if (/\bdrop\s+table\b/.test(normalized)) {
+    return true;
+  }
   if (/\bupdate\b[\s\S]*\bset\b/.test(normalized) || /\bdelete\s+from\b/.test(normalized)) {
     return true;
   }

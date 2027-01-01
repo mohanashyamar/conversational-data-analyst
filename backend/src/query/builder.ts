@@ -1,6 +1,14 @@
-import type { DatasetId, DimensionId, MeasureId, QueryFilter, QuerySpec } from '@cda/shared';
+import type {
+  DatasetId,
+  DimensionId,
+  ListColumnId,
+  MeasureId,
+  QueryFilter,
+  QuerySpec,
+} from '@cda/shared';
 import {
   DATASET_TABLE,
+  DEFAULT_LIST_LIMIT,
   QuerySecurityError,
   assertSelectOnly,
   isAllowedTable,
@@ -13,6 +21,8 @@ export interface CompiledQuery {
   tables: string[];
   templateId: string;
   templateLabel: string;
+  countSql?: string;
+  countParams?: Array<string | number>;
 }
 
 interface DatasetPlan {
@@ -199,6 +209,20 @@ function compileFilter(
 }
 
 function templateMeta(spec: QuerySpec): { templateId: string; templateLabel: string } {
+  if (spec.intent === 'list') {
+    const columns = (spec.columns ?? []).join('+');
+    return {
+      templateId: `${spec.dataset}:list:${columns}`,
+      templateLabel:
+        spec.dataset === 'onboarding'
+          ? 'Onboarding application list'
+          : spec.dataset === 'transactions'
+            ? 'Transaction list'
+            : spec.dataset === 'branches'
+              ? 'Branch list'
+              : 'Customer list',
+    };
+  }
   const dims = spec.dimensions.length > 0 ? spec.dimensions.join('+') : 'total';
   const measures = spec.measures.join('+');
   return {
@@ -209,11 +233,171 @@ function templateMeta(spec: QuerySpec): { templateId: string; templateLabel: str
   };
 }
 
+function listColumnSql(dataset: DatasetId, column: ListColumnId): string {
+  switch (column) {
+    case 'customer_number':
+      return 'c.customer_number';
+    case 'full_name':
+      return 'c.full_name';
+    case 'applicant_name':
+      return 'a.applicant_name';
+    case 'application_number':
+      return 'a.application_number';
+    case 'transaction_ref':
+      return 't.transaction_ref';
+    case 'segment':
+      return dataset === 'transactions'
+        ? 'c.segment'
+        : dataset === 'customers'
+          ? 'c.segment'
+          : 'a.segment';
+    case 'branch':
+      return 'b.name';
+    case 'city':
+      return 'b.city';
+    case 'region':
+      return 'b.region';
+    case 'status':
+      return dataset === 'customers' ? 'c.status' : 'a.status';
+    case 'onboarded_at':
+      return 'c.onboarded_at';
+    case 'submitted_at':
+      return 'a.submitted_at';
+    case 'decided_at':
+      return 'a.decided_at';
+    case 'rejection_reason':
+      return 'a.rejection_reason';
+    case 'customer':
+      return 'c.full_name';
+    case 'amount':
+      return 't.amount';
+    case 'channel':
+      return 't.channel';
+    case 'txn_type':
+      return 't.txn_type';
+    case 'occurred_at':
+      return 't.occurred_at';
+    case 'code':
+      return 'b.code';
+    case 'name':
+      return 'b.name';
+    default: {
+      const exhaustive: never = column;
+      throw new QuerySecurityError(`Unsupported list column: ${String(exhaustive)}`);
+    }
+  }
+}
+
+function listPlan(dataset: DatasetId): DatasetPlan {
+  if (dataset === 'onboarding') {
+    return {
+      fromSql: 'onboarding_applications a JOIN branches b ON b.id = a.branch_id',
+      alias: 'a',
+      dateColumn: 'a.submitted_at',
+      tables: ['onboarding_applications', 'branches'],
+    };
+  }
+  if (dataset === 'transactions') {
+    return {
+      fromSql:
+        'transactions t JOIN customers c ON c.id = t.customer_id JOIN branches b ON b.id = t.branch_id',
+      alias: 't',
+      dateColumn: 't.occurred_at',
+      tables: ['transactions', 'customers', 'branches'],
+    };
+  }
+  if (dataset === 'customers') {
+    return {
+      fromSql: 'customers c JOIN branches b ON b.id = c.branch_id',
+      alias: 'c',
+      dateColumn: 'c.onboarded_at',
+      tables: ['customers', 'branches'],
+    };
+  }
+  return {
+    fromSql: 'branches b',
+    alias: 'b',
+    dateColumn: null,
+    tables: ['branches'],
+  };
+}
+
+function defaultListOrder(dataset: DatasetId): { column: ListColumnId; direction: 'asc' | 'desc' } {
+  if (dataset === 'customers') return { column: 'full_name', direction: 'asc' };
+  if (dataset === 'branches') return { column: 'name', direction: 'asc' };
+  if (dataset === 'onboarding') return { column: 'submitted_at', direction: 'desc' };
+  return { column: 'occurred_at', direction: 'desc' };
+}
+
+function compileListQuery(spec: QuerySpec): CompiledQuery {
+  const plan = listPlan(spec.dataset);
+  for (const used of plan.tables) {
+    if (!isAllowedTable(used)) {
+      throw new QuerySecurityError(`Table "${used}" is not allow-listed.`);
+    }
+  }
+
+  const columns = spec.columns ?? [];
+  const selectParts = columns.map(
+    (column) => `${listColumnSql(spec.dataset, column)} AS ${column}`,
+  );
+  const params: Array<string | number> = [];
+  const whereParts = spec.filters.map((filter) =>
+    compileFilter(spec.dataset, filter, plan.dateColumn, params),
+  );
+
+  let sql = `SELECT ${selectParts.join(', ')} FROM ${plan.fromSql}`;
+  let countSql = `SELECT COUNT(*) AS n FROM ${plan.fromSql}`;
+  if (whereParts.length > 0) {
+    sql += ` WHERE ${whereParts.join(' AND ')}`;
+    countSql += ` WHERE ${whereParts.join(' AND ')}`;
+  }
+
+  const fallbackOrder = defaultListOrder(spec.dataset);
+  const orderColumn =
+    spec.orderBy?.column ??
+    (columns.includes(fallbackOrder.column) ? fallbackOrder.column : columns[0]);
+  if (!orderColumn) {
+    throw new QuerySecurityError('List queries require at least one allow-listed column.');
+  }
+  const orderDirection = spec.orderBy?.column
+    ? spec.orderBy.direction
+    : columns.includes(fallbackOrder.column)
+      ? fallbackOrder.direction
+      : 'asc';
+  sql += ` ORDER BY ${listColumnSql(spec.dataset, orderColumn)} ${
+    orderDirection === 'asc' ? 'ASC' : 'DESC'
+  }`;
+
+  const limit = spec.limit ?? DEFAULT_LIST_LIMIT;
+  const offset = spec.offset ?? 0;
+  params.push(limit, offset);
+  sql += ' LIMIT ? OFFSET ?';
+
+  assertSelectOnly(sql);
+  assertSelectOnly(countSql);
+
+  const meta = templateMeta(spec);
+  return {
+    sql,
+    params,
+    tables: plan.tables,
+    templateId: meta.templateId,
+    templateLabel: meta.templateLabel,
+    countSql,
+    countParams: params.slice(0, params.length - 2),
+  };
+}
+
 export function compileQuery(input: unknown): CompiledQuery {
   const spec = validateQuerySpec(input);
   const table = DATASET_TABLE[spec.dataset];
   if (!isAllowedTable(table)) {
     throw new QuerySecurityError(`Table "${table}" is not allow-listed.`);
+  }
+
+  if (spec.intent === 'list') {
+    return compileListQuery(spec);
   }
 
   const plan = datasetPlan(spec.dataset, spec);

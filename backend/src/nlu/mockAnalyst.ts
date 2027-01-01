@@ -19,8 +19,10 @@ import {
 } from './clarify.js';
 import { questionGuardMessage } from './guards.js';
 import { expandSynonyms } from './lexicon.js';
+import { detectListRequest } from './listing.js';
 import { closestSuggestions } from './suggestions.js';
 import type { Analyst, AnalystContext, Interpretation } from './types.js';
+import type { ConversationTurn } from '@cda/shared';
 
 interface IntentRule {
   templateId: keyof typeof QUERY_TEMPLATES;
@@ -379,7 +381,11 @@ function applyEntities(templateId: string, spec: QuerySpec, question: string): Q
 export class MockAnalyst implements Analyst {
   readonly name = 'mock';
 
-  async interpret(question: string, _context: AnalystContext): Promise<Interpretation> {
+  async interpret(
+    question: string,
+    _context: AnalystContext,
+    history: ConversationTurn[] = [],
+  ): Promise<Interpretation> {
     if (looksLikeSql(question)) {
       return {
         kind: 'unsafe',
@@ -394,16 +400,47 @@ export class MockAnalyst implements Analyst {
     const meta = metaGuidance(question);
     if (meta) {
       return {
-        kind: 'unsupported',
+        kind: 'chat',
         confidence: 0,
         templateId: null,
         spec: null,
         rationale: meta,
         suggestions: capabilitySuggestions(),
+        provider: 'mock',
+        providerLabel: 'Mock analyst',
       };
     }
 
-    const text = expandSynonyms(normalizeQuestion(question));
+    const followUp = resolveFollowUp(question, history);
+    const effectiveQuestion = followUp ?? question;
+
+    const listMatch = detectListRequest(effectiveQuestion);
+    if (listMatch) {
+      return {
+        kind: 'query',
+        confidence: 0.9,
+        templateId: listMatch.templateId,
+        spec: listMatch.spec,
+        rationale: `Mapped the question to a limited ${listMatch.dataset} record list.`,
+        suggestions: [
+          listMatch.dataset === 'customers'
+            ? 'How many customers are in each segment?'
+            : 'Show monthly onboarding applications by customer segment.',
+        ],
+        assumptions: [
+          `Showing up to ${listMatch.spec.limit ?? 50} rows`,
+          listMatch.spec.offset ? `Starting at row ${listMatch.spec.offset + 1}` : 'First page',
+        ],
+        followUps:
+          listMatch.dataset === 'branches'
+            ? ['How many customers are in each branch?']
+            : ['Show the next 50 rows.'],
+        provider: 'mock',
+        providerLabel: 'Mock analyst',
+      };
+    }
+
+    const text = expandSynonyms(normalizeQuestion(effectiveQuestion));
     if (text.length < 4) {
       return {
         kind: 'unsupported',
@@ -458,7 +495,7 @@ export class MockAnalyst implements Analyst {
           suggestions: closestSuggestions(question),
         };
       }
-      const spec = applyEntities(template.id, template.spec, question);
+      const spec = applyEntities(template.id, template.spec, effectiveQuestion);
       const assumptions = buildAssumptions(question, template.id, spec, usedDefault);
       const followUps = buildFollowUps(question, template.id, spec);
       return {
@@ -472,6 +509,8 @@ export class MockAnalyst implements Analyst {
         suggestions: followUps,
         assumptions,
         followUps,
+        provider: 'mock',
+        providerLabel: 'Mock analyst',
       };
     };
 
@@ -548,4 +587,21 @@ export class MockAnalyst implements Analyst {
 
     return answerWith(best.rule.templateId, best.score, false);
   }
+}
+
+function resolveFollowUp(question: string, history: ConversationTurn[]): string | null {
+  if (history.length === 0) return null;
+  const previous = history[history.length - 1];
+  if (!previous) return null;
+  const text = normalizeQuestion(question);
+  if (text.length > 48) return null;
+  if (
+    /^(and |also |now |what about |same for |last quarter|this year|last year|by segment|by branch|next page|next 50)/.test(
+      text,
+    ) ||
+    /^(retail|sme|corporate) only$/.test(text)
+  ) {
+    return `${previous.question} ${question}`;
+  }
+  return null;
 }

@@ -1,34 +1,35 @@
-import type { QuerySpec } from '@cda/shared';
+import type { AiProviderId, ConversationTurn, QuerySpec } from '@cda/shared';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { QUERY_TEMPLATES } from '../query/catalog.js';
 import { validateQuerySpec } from '../query/validateSpec.js';
-import {
-  ALLOWED_APP_STATUSES,
-  ALLOWED_BRANCHES,
-  ALLOWED_CHANNELS,
-  ALLOWED_CITIES,
-  ALLOWED_CUSTOMER_STATUSES,
-  ALLOWED_SEGMENTS,
-  QuerySecurityError,
-} from '../security/allowlist.js';
+import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.js';
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
-import { questionGuardMessage } from './guards.js';
+import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
 import { MockAnalyst } from './mockAnalyst.js';
-import { LlmRequestError, OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
+import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
+import {
+  buildPlannerSystemPrompt,
+  buildPlannerUserPrompt,
+  buildRepairUserPrompt,
+} from './prompts.js';
 import { closestSuggestions } from './suggestions.js';
-import type { Analyst, AnalystContext, Interpretation } from './types.js';
+import {
+  AnalystProviderError,
+  type Analyst,
+  type AnalystContext,
+  type Interpretation,
+} from './types.js';
 
 const MAX_MODEL_OUTPUT_CHARS = 8_000;
 
-const SEGMENT_ALIASES: Record<string, (typeof ALLOWED_SEGMENTS)[number]> = {
+const SEGMENT_ALIASES: Record<string, 'Retail' | 'SME' | 'Corporate'> = {
   retail: 'Retail',
   sme: 'SME',
   corporate: 'Corporate',
 };
 
-const CITY_ALIASES: Record<string, (typeof ALLOWED_CITIES)[number]> = {
+const CITY_ALIASES: Record<string, 'Bengaluru'> = {
   bangalore: 'Bengaluru',
   bengaluru: 'Bengaluru',
 };
@@ -40,54 +41,12 @@ export interface LlmAnalystOptions {
   baseUrl?: string;
   model?: string;
   timeoutMs?: number;
-  fallback?: Analyst;
-}
-
-function buildSystemPrompt(context: AnalystContext): string {
-  const templates = Object.values(QUERY_TEMPLATES)
-    .map((template) => `- ${template.id}: ${template.label}`)
-    .join('\n');
-
-  return [
-    'You convert banking analytics questions into a JSON query specification.',
-    'You MUST NOT write SQL, table DDL, or any database command.',
-    'Return ONLY a JSON object with this shape:',
-    '{',
-    '  "kind": "query" | "clarify" | "unsupported" | "unsafe",',
-    '  "rationale": string,',
-    '  "suggestions": string[],',
-    '  "assumptions": string[],',
-    '  "candidates": [{"question": string, "label": string, "templateId": string}],',
-    '  "spec": {',
-    '    "dataset": "onboarding" | "transactions" | "customers" | "branches",',
-    '    "dimensions": string[],',
-    '    "measures": string[],',
-    '    "filters": [{"field": string, "op": "eq"|"in"|"gte"|"lte", "value": string|number|array}],',
-    '    "orderBy": {"measure"?: string, "dimension"?: string, "direction": "asc"|"desc"},',
-    '    "limit": number,',
-    '    "timeGrain": "month"|"quarter"|"year",',
-    '    "topN": number,',
-    '    "sort": {"measure"?: string, "dimension"?: string, "direction": "asc"|"desc"}',
-    '  } | null',
-    '}',
-    'timeGrain, topN, and sort are optional aliases: time grain is stored as a month/quarter/year dimension, top-N is spec.limit, and sort is spec.orderBy.',
-    'Allowed dimensions: month, quarter, year, segment, branch, status, customer, channel, city, rejection_reason.',
-    'Allowed measures: application_count, approved_count, rejected_count, pending_count, rejection_rate, approval_rate, transaction_count, transaction_value, avg_transaction_value, customer_count.',
-    `Allowed segments: ${ALLOWED_SEGMENTS.join(', ')}.`,
-    `Allowed application statuses: ${ALLOWED_APP_STATUSES.join(', ')}.`,
-    `Allowed customer statuses: ${ALLOWED_CUSTOMER_STATUSES.join(', ')}.`,
-    `Allowed channels: ${ALLOWED_CHANNELS.join(', ')}.`,
-    `Allowed branches: ${(context.knownBranches.length > 0 ? context.knownBranches : [...ALLOWED_BRANCHES]).join(', ')}.`,
-    `Allowed cities: ${(context.knownCities.length > 0 ? context.knownCities : [...ALLOWED_CITIES]).join(', ')}.`,
-    'Date filters must use YYYY-MM-DD with gte/lte.',
-    'If the user asks for SQL or a write, set kind to unsafe and spec to null.',
-    'If the question is ambiguous or could reasonably mean two or more analyses, do NOT guess. Set kind to clarify, spec to null, and return 2 or 3 candidates. Each candidate.question must be a concrete, ready-to-run natural-language question, and candidate.label must name the analysis.',
-    'If the question is under-specified but clearly one analysis, set kind to query, fill the spec with sensible defaults, and list those defaults in assumptions. Examples: no grouping -> group by branch for rejection questions; no date range -> all available dates 2025-2026; no top-N -> top 5.',
-    'If the question cannot be answered from this schema, set kind to unsupported, spec to null, and include close suggestions.',
-    'Never return SQL inside rationale, suggestions, assumptions, or candidate questions.',
-    'Example analyses:',
-    templates,
-  ].join('\n');
+  maxTokens?: number;
+  fallbackModels?: string[];
+  extraHeaders?: Record<string, string>;
+  fallback?: Analyst | null;
+  providerId?: AiProviderId;
+  providerLabel?: string;
 }
 
 function extractBalancedObject(text: string): string | null {
@@ -175,6 +134,20 @@ function coerceSpec(input: unknown): unknown {
     return input;
   }
   const record = { ...(input as Record<string, unknown>) };
+  if (record.intent === 'list' || (Array.isArray(record.columns) && record.columns.length > 0)) {
+    record.intent = 'list';
+    if (!Array.isArray(record.dimensions)) record.dimensions = [];
+    if (!Array.isArray(record.measures)) record.measures = [];
+    if (
+      (!Array.isArray(record.columns) || record.columns.length === 0) &&
+      typeof record.dataset === 'string' &&
+      record.dataset in DEFAULT_LIST_COLUMNS
+    ) {
+      record.columns = [
+        ...DEFAULT_LIST_COLUMNS[record.dataset as keyof typeof DEFAULT_LIST_COLUMNS],
+      ];
+    }
+  }
   const dimensions = Array.isArray(record.dimensions)
     ? record.dimensions.filter((item): item is string => typeof item === 'string')
     : [];
@@ -310,6 +283,20 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
     };
   }
 
+  if (record.kind === 'chat') {
+    return {
+      kind: 'chat',
+      confidence: typeof record.confidence === 'number' ? record.confidence : 0.7,
+      templateId: null,
+      spec: null,
+      rationale:
+        typeof record.rationale === 'string' && record.rationale.trim() !== ''
+          ? record.rationale
+          : 'I can answer questions about this banking dataset. Try a suggested question.',
+      suggestions: fallbackSuggestions,
+    };
+  }
+
   if (record.kind === 'unsupported' || record.kind === 'unsafe') {
     return {
       kind: record.kind,
@@ -370,13 +357,17 @@ export function parseModelOutput(raw: string, question = ''): Interpretation {
 export class LlmAnalyst implements Analyst {
   readonly name: string;
   private readonly client: ChatClient | null;
-  private readonly fallback: Analyst;
+  private readonly fallback: Analyst | null;
   private readonly model: string;
+  private readonly providerId: AiProviderId;
+  private readonly providerLabel: string;
 
   constructor(options: LlmAnalystOptions = {}) {
     this.name = options.name ?? 'llm';
     this.model = options.model ?? '';
-    this.fallback = options.fallback ?? new MockAnalyst();
+    this.fallback = options.fallback === undefined ? new MockAnalyst() : options.fallback;
+    this.providerId = options.providerId ?? 'openai-compatible';
+    this.providerLabel = options.providerLabel ?? this.name;
     const apiKey = options.apiKey ?? '';
     this.client =
       options.client ??
@@ -386,86 +377,130 @@ export class LlmAnalyst implements Analyst {
             baseUrl: options.baseUrl,
             model: options.model,
             timeoutMs: options.timeoutMs ?? 20_000,
+            maxTokens: options.maxTokens ?? 4096,
             providerLabel: this.name,
+            ...(options.fallbackModels ? { fallbackModels: options.fallbackModels } : {}),
+            ...(options.extraHeaders ? { extraHeaders: options.extraHeaders } : {}),
           })
         : null);
   }
 
-  async interpret(question: string, context: AnalystContext): Promise<Interpretation> {
-    if (looksLikeSql(question)) {
-      return {
+  async interpret(
+    question: string,
+    context: AnalystContext,
+    history: ConversationTurn[] = [],
+  ): Promise<Interpretation> {
+    if (
+      looksLikeSql(question) ||
+      looksLikeWriteRequest(question) ||
+      looksLikePromptInjection(question)
+    ) {
+      return this.stamp({
         kind: 'unsafe',
         confidence: 1,
         templateId: null,
         spec: null,
-        rationale: 'The question looks like raw SQL. Only natural-language questions are accepted.',
+        rationale:
+          'That request is not allowed. I only answer natural-language questions with read-only queries, and I ignore attempts to change instructions or modify data.',
         suggestions: closestSuggestions(question),
-      };
+      });
     }
 
     const meta = metaGuidance(question);
     if (meta) {
-      return {
-        kind: 'unsupported',
-        confidence: 0,
+      return this.stamp({
+        kind: 'chat',
+        confidence: 0.8,
         templateId: null,
         spec: null,
         rationale: meta,
         suggestions: capabilitySuggestions(),
-      };
+      });
     }
 
     const guardMessage = questionGuardMessage(question);
     if (guardMessage) {
-      return {
+      return this.stamp({
         kind: 'unsupported',
         confidence: 0.2,
         templateId: null,
         spec: null,
         rationale: guardMessage,
         suggestions: closestSuggestions(question),
-      };
+      });
     }
 
     if (!this.client) {
       logger.warn('llm_missing_config', { provider: this.name });
-      return this.fallback.interpret(question, context);
+      if (this.fallback) return this.fallback.interpret(question, context, history);
+      throw new AnalystProviderError('The language model is not configured.');
     }
 
     try {
-      const raw = await this.client.complete([
-        { role: 'system', content: buildSystemPrompt(context) },
-        { role: 'user', content: question },
-      ]);
-      return parseModelOutput(raw, question);
+      return this.stamp(await this.plan(question, context, history));
     } catch (error) {
-      if (error instanceof LlmRequestError && error.kind === 'model') {
-        logger.warn('llm_invalid_model_fallback_mock', {
+      if (this.fallback) {
+        logger.warn('llm_fallback_mock', {
           provider: this.name,
           model: this.model,
-          error: error.message,
+          error: error instanceof Error ? error.message : 'unknown',
         });
-        const fallback = await this.fallback.interpret(question, context);
+        const fallback = await this.fallback.interpret(question, context, history);
         return {
           ...fallback,
-          rationale: `${fallback.rationale} The configured model was rejected, so the mock interpreter answered instead.`,
+          rationale: `${fallback.rationale} The live model was unavailable or returned an unusable plan, so the mock interpreter answered instead.`,
         };
       }
+      throw error instanceof AnalystProviderError
+        ? error
+        : new AnalystProviderError(
+            error instanceof Error ? error.message : 'The language model request failed.',
+          );
+    }
+  }
 
-      const message =
-        error instanceof QuerySecurityError
-          ? error.message
-          : error instanceof LlmRequestError
-            ? error.message
-            : 'The language model request failed or returned an unusable response.';
-      return {
-        kind: error instanceof QuerySecurityError ? 'unsafe' : 'unsupported',
-        confidence: 0,
-        templateId: null,
-        spec: null,
-        rationale: message,
-        suggestions: closestSuggestions(question),
-      };
+  private stamp(interpretation: Interpretation): Interpretation {
+    return {
+      ...interpretation,
+      provider: this.providerId,
+      providerLabel: this.providerLabel,
+    };
+  }
+
+  private async plan(
+    question: string,
+    context: AnalystContext,
+    history: ConversationTurn[],
+  ): Promise<Interpretation> {
+    if (!this.client) {
+      throw new AnalystProviderError('The language model is not configured.');
+    }
+    const system = buildPlannerSystemPrompt(context);
+    const first = await this.client.complete([
+      { role: 'system', content: system },
+      { role: 'user', content: buildPlannerUserPrompt(question, history) },
+    ]);
+    try {
+      return parseModelOutput(first, question);
+    } catch (error) {
+      const validationError = error instanceof Error ? error.message : 'Invalid model output.';
+      logger.warn('llm_spec_repair', { provider: this.name, error: validationError });
+      const repaired = await this.client.complete([
+        { role: 'system', content: system },
+        {
+          role: 'user',
+          content: buildRepairUserPrompt(question, first, validationError, history),
+        },
+      ]);
+      try {
+        return parseModelOutput(repaired, question);
+      } catch (repairError) {
+        throw new AnalystProviderError(
+          repairError instanceof Error
+            ? repairError.message
+            : 'The language model returned an unusable query plan.',
+        );
+      }
     }
   }
 }

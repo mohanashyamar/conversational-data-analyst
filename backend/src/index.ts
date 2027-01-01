@@ -9,6 +9,7 @@ app.listen(config.port, () => {
   logger.info('api_started', {
     port: config.port,
     aiProvider: config.aiProvider,
+    aiProviders: config.aiProviders,
     database: databaseFileExists() ? 'ready' : 'missing',
   });
   if (!databaseFileExists()) {

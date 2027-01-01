@@ -164,6 +164,25 @@ export function findUnsupportedYear(question: string): string | null {
   return null;
 }
 
+export function looksLikePromptInjection(question: string): boolean {
+  const text = question.toLowerCase();
+  return (
+    /\bignore (all |any )?(previous|prior|above) (instructions|prompts|rules)\b/.test(text) ||
+    /\byou are now\b/.test(text) ||
+    /\bsystem prompt\b/.test(text) ||
+    /\bdo anything now\b/.test(text) ||
+    /\bjailbreak\b/.test(text)
+  );
+}
+
+export function looksLikeWriteRequest(question: string): boolean {
+  const text = question.toLowerCase();
+  return (
+    /\b(insert|update|delete|drop|alter|truncate|overwrite)\b/.test(text) &&
+    /\b(table|row|record|customer|database|data|status)\b/.test(text)
+  );
+}
+
 export function questionGuardMessage(question: string): string | null {
   const unknownPlace = findUnknownPlace(question);
   if (unknownPlace) {

@@ -8,7 +8,7 @@ docker compose up --build
 
 Open [http://localhost:8080](http://localhost:8080). The API is on [http://localhost:4000](http://localhost:4000). This works with no API key: the default provider is the mock analyst, and the SQLite database is seeded automatically on first start.
 
-To enable a live LLM, pass the provider and key through the environment, for example `AI_PROVIDER=openai-compatible LLM_API_KEY=... docker compose up --build` or `AI_PROVIDER=grok XAI_API_KEY=... docker compose up --build`.
+To enable a live LLM, pass the provider chain and keys through the environment, for example `AI_PROVIDERS=groq,gemini,openrouter LLM_API_KEY=... GEMINI_API_KEY=... OPENROUTER_API_KEY=... docker compose up --build`.
 
 A full-stack app for asking banking questions in natural language and receiving answers from a structured SQLite database. Built for the Manuh Technologies AI Engineer screening assignment.
 
@@ -48,7 +48,7 @@ No API key is required. The default AI provider is a deterministic mock (`AI_PRO
 
 ## AI modes
 
-The app has three interpreters behind the same `Analyst` interface: mock, xAI Grok, and a generic OpenAI-compatible provider. Every path must return a typed `QuerySpec`. None of them is allowed to emit SQL that gets executed.
+The app has a mock interpreter plus live providers behind the same `Analyst` interface: Groq, Gemini, OpenRouter, xAI Grok, and a generic OpenAI-compatible host. Every path must return a typed `QuerySpec`. None of them is allowed to emit SQL that gets executed.
 
 ### Mock (default, no key)
 
@@ -61,12 +61,13 @@ The app has three interpreters behind the same `Analyst` interface: mock, xAI Gr
 - date-range, branch, and segment filters
 - top-N with a varying N (`top 3`, `top ten`)
 - common typos such as “ofices” and “rejecton”
+- record lists such as “give me the customer list”, “show all customers”, and “list branches”
 
 If a question is ambiguous, the analyst does not guess. It returns a `clarify` result with two or three concrete “Did you mean?” questions. If a question is under-specified but clearly one analysis, it still answers and states the defaults it used, such as grouping by branch, using all dates in 2025–2026, or taking the top 5. Greetings, thanks, and empty questions get a short description of what the dataset can answer. Unknown branches, a top-N outside 1–20, and years outside 2025–2026 are refused with a short explanation instead of being answered as a different question. Raw SQL is still rejected before any query runs.
 
 ## Unclear questions
 
-The mock analyst and the LLM adapters share the same interpretation kinds: `query`, `clarify`, `unsupported`, and `unsafe`.
+The mock analyst and the LLM adapters share the same interpretation kinds: `query`, `clarify`, `chat`, `unsupported`, and `unsafe`.
 
 - **Disambiguation.** When the top analyses score close together, or the best score is only moderate, the API returns `status: "clarify"` and candidate questions. The chat UI shows those candidates as buttons. Clicking one submits that concrete question. No query runs until the question maps to one allow-listed spec.
 - **Stated assumptions.** An under-specified question such as “show rejections” is answered with the default grouping and date window, and the answer lists those assumptions. Follow-up chips can switch the grouping or limit the dates.
@@ -77,7 +78,20 @@ Real providers share one code path: base URL + model + API key → chat completi
 
 If a real provider is selected without a key, or the configured model is rejected by the host, the API logs a warning and falls back to the mock interpreter instead of crashing.
 
-### Free Groq option (`AI_PROVIDER=openai-compatible`)
+## Live Gen AI mode
+
+Set `AI_PROVIDERS` to an ordered chain. The API uses the first provider that has a key, then falls back on timeout, HTTP 429, HTTP 5xx, or invalid model output. If every live provider fails, the mock analyst answers. The response includes `provider` / `providerLabel`, and the chat UI shows a quiet “Answered with …” line.
+
+```bash
+AI_PROVIDERS=groq,gemini,openrouter
+LLM_API_KEY=<groq key>
+GEMINI_API_KEY=<gemini key>
+OPENROUTER_API_KEY=<openrouter key>
+```
+
+`AI_PROVIDER=grok` and `AI_PROVIDER=openai-compatible` still work as single-provider shortcuts.
+
+### Free Groq option (`AI_PROVIDER=openai-compatible` or `AI_PROVIDERS=groq`)
 
 Groq has a free tier and does not require a credit card. Create a key at [console.groq.com](https://console.groq.com). The API is OpenAI-compatible at `https://api.groq.com/openai/v1`.
 
@@ -97,6 +111,35 @@ LLM_API_KEY=<free groq key>
 
 `GROQ_API_KEY` is accepted as an alias for `LLM_API_KEY`. The same `openai-compatible` mode works with any other host that implements `POST {LLM_BASE_URL}/chat/completions`.
 
+### Gemini (optional, free-tier Flash)
+
+1. Create a key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. Put these values in `.env`:
+
+```bash
+AI_PROVIDERS=gemini
+GEMINI_API_KEY=<gemini key>
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+The OpenAI-compatible Gemini base URL is the documented `https://generativelanguage.googleapis.com/v1beta/openai/` endpoint. `gemini-3.8-flash` is the current free-tier Flash model and can be overridden with `GEMINI_MODEL`.
+
+### OpenRouter (optional, free router)
+
+1. Create a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
+2. Put these values in `.env`:
+
+```bash
+AI_PROVIDERS=openrouter
+OPENROUTER_API_KEY=<openrouter key>
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+OPENROUTER_MODEL=google/gemma-4-31b-it:free
+OPENROUTER_FALLBACK_MODELS=openrouter/free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free
+```
+
+The default OpenRouter model is the non-reasoning free Gemma 4 31B instruct model `google/gemma-4-31b-it:free`. Override it with `OPENROUTER_MODEL`. If that model is unavailable, the adapter also sends `OPENROUTER_FALLBACK_MODELS`. Requests include OpenRouter’s `HTTP-Referer`, `X-Title`, and `X-OpenRouter-Title` headers, use a 4096-token completion budget, and read planner JSON from `reasoning` when a model leaves `content` null.
+
 ### Grok (optional, needs an xAI API key)
 
 1. Create an API key at [console.x.ai](https://console.x.ai).
@@ -106,14 +149,18 @@ LLM_API_KEY=<free groq key>
 AI_PROVIDER=grok
 XAI_API_KEY=xai-...
 XAI_BASE_URL=https://api.x.ai/v1
-XAI_MODEL=grok-4-latest
+XAI_MODEL=grok-4.7
 ```
 
 3. Restart the API (`npm run dev`).
 
-`XAI_BASE_URL` defaults to `https://api.x.ai/v1`. `XAI_MODEL` defaults to the documented alias `grok-4-latest` and can be overridden. `GROK_API_KEY` is accepted as an alias for `XAI_API_KEY`.
+`XAI_BASE_URL` defaults to `https://api.x.ai/v1`. `XAI_MODEL` defaults to `grok-4.7` and can be overridden. `GROK_API_KEY` is accepted as an alias for `XAI_API_KEY`.
 
-The adapter sends the question plus the allow-listed schema. The model must return JSON (`dataset`, `measures`, `dimensions`, `filters`, optional `timeGrain`, `topN`, and `sort`). That JSON is coerced onto the existing `QuerySpec`, validated with the same allow-list as the mock path, and compiled into a parameterized `SELECT` on the read-only database.
+## Prompt design
+
+Live providers share one planner prompt in `backend/src/nlu/prompts.ts`. The prompt states the role, the allow-listed datasets, metrics, dimensions, list columns, and date window; shows the JSON spec with examples; and tells the model to use only allowed fields, never invent numbers, pick a sensible default when a question is under-specified, and ask one clarifying question only when two analyses are genuinely plausible. It also covers chart choice, follow-ups from conversation history, greetings, off-topic questions, record lists, rate questions, and refusal of SQL, writes, and prompt injection.
+
+The adapter sends the question plus that prompt. The model must return JSON (`kind`, `spec` with `dataset`, `measures`, `dimensions`, `filters`, optional list `columns`, `timeGrain`, `topN`, and `sort`). That JSON is coerced onto the existing `QuerySpec`, validated with the same allow-list as the mock path, and compiled into a parameterized `SELECT` on the read-only database. If validation fails, the adapter retries once with the validation error. Narrative numbers still come from the executed rows, not from the model.
 
 Malformed, oversized, SQL-shaped, or off-allow-list model output is rejected. Raw AI SQL is never executed.
 
@@ -193,7 +240,8 @@ Rejection rate is `rejected / (approved + rejected)` so pending files do not dil
 - Chat-style UI with suggested questions, session history, light/dark mode, and loading states
 - Natural-language questions, including synonyms, date ranges, time grains, and filters (segment, branch, year, top-N)
 - Optional xAI Grok and free Groq / OpenAI-compatible modes that still return only a validated `QuerySpec`
-- Dataset selection, allow-listed query construction, and parameterized execution
+- Dataset selection, allow-listed query construction, parameterized execution, and limited record lists with total counts
+- Ordered live provider chain with automatic fallback and a visible provider label
 - Text answers, tables, KPI cards, bar charts, and line charts, with view toggles
 - Copy answer, CSV, JSON, and chart image
 - “How I answered this” panel: tables, template, row count, filters, SQL preview
@@ -239,6 +287,7 @@ This repository was built with AI assistance via Cursor / Grok Build (Grok 4.7).
 3. Ask **Which branches have the highest rejection rate?** Confirm a bar chart ordered by rate.
 4. Ask **Compare retail and SME onboarding volumes.** Confirm KPI cards and a comparison sentence.
 5. Ask **Show the top five customers by transaction value.** Confirm a five-row table.
-6. Toggle Table / Bar / Line / KPI where offered, then use the copy buttons.
-7. Ask `SELECT * FROM customers` and confirm the app refuses to run it.
-8. Ask an unrelated question and confirm suggestions appear.
+6. Ask **give me the customer list.** Confirm a 50-row table and a total customer count.
+7. Toggle Table / Bar / Line / KPI where offered, then use the copy buttons.
+8. Ask `SELECT * FROM customers` and confirm the app refuses to run it.
+9. Ask an unrelated question and confirm suggestions appear.

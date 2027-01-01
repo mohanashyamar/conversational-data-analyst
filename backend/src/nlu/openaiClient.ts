@@ -22,14 +22,20 @@ export interface OpenAiCompatibleClientOptions {
   baseUrl: string;
   model: string;
   timeoutMs: number;
+  maxTokens?: number;
+  fallbackModels?: string[];
+  extraHeaders?: Record<string, string>;
   providerLabel?: string;
   fetchImpl?: FetchLike;
 }
 
 interface ChatCompletionsResponse {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
       content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
     };
   }>;
   error?: {
@@ -40,7 +46,7 @@ interface ChatCompletionsResponse {
 export class LlmRequestError extends Error {
   constructor(
     message: string,
-    readonly kind: 'model' | 'auth' | 'network' | 'other',
+    readonly kind: 'model' | 'auth' | 'network' | 'rate' | 'server' | 'other',
   ) {
     super(message);
     this.name = 'LlmRequestError';
@@ -54,6 +60,8 @@ export function chatCompletionsUrl(baseUrl: string): string {
 export function classifyLlmFailure(status: number, body: string): LlmRequestError['kind'] {
   const text = body.toLowerCase();
   if (status === 401 || status === 403) return 'auth';
+  if (status === 429) return 'rate';
+  if (status >= 500) return 'server';
   if (
     status === 404 ||
     (/model/.test(text) &&
@@ -79,6 +87,17 @@ function readContent(
   return '';
 }
 
+export function extractCompletionText(payload: ChatCompletionsResponse): string {
+  const choice = payload.choices?.[0];
+  const message = choice?.message;
+  const content = readContent(message?.content);
+  if (content.trim() !== '') return content;
+  const reasoning =
+    (typeof message?.reasoning === 'string' ? message.reasoning : '') ||
+    (typeof message?.reasoning_content === 'string' ? message.reasoning_content : '');
+  return reasoning.trim();
+}
+
 async function postChatCompletions(
   options: OpenAiCompatibleClientOptions,
   messages: ChatMessage[],
@@ -88,14 +107,18 @@ async function postChatCompletions(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${options.apiKey}`,
+    ...(options.extraHeaders ?? {}),
   };
 
   const body: Record<string, unknown> = {
     model: options.model,
     temperature: 0,
-    max_tokens: 1200,
+    max_tokens: options.maxTokens ?? 4096,
     messages,
   };
+  if (options.fallbackModels && options.fallbackModels.length > 0) {
+    body.models = options.fallbackModels.filter((model) => model !== options.model);
+  }
   if (jsonMode) {
     body.response_format = { type: 'json_object' };
   }
@@ -151,10 +174,17 @@ export class OpenAiCompatibleClient implements ChatClient {
       throw new LlmRequestError(`${label} returned a non-JSON chat completion.`, 'other');
     }
 
-    const content = readContent(payload.choices?.[0]?.message?.content);
+    const content = extractCompletionText(payload);
+    const finishReason = payload.choices?.[0]?.finish_reason ?? '';
     if (content.trim() === '') {
       throw new LlmRequestError(
         payload.error?.message ?? `${label} returned an empty completion.`,
+        'other',
+      );
+    }
+    if (finishReason === 'length' && !content.includes('{')) {
+      throw new LlmRequestError(
+        `${label} stopped because max_tokens was too small to finish the JSON plan.`,
         'other',
       );
     }

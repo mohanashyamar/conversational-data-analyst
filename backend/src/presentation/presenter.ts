@@ -1,8 +1,10 @@
 import type {
+  AiProviderId,
   AnalystAnswer,
   ChartSpec,
   ClarificationCandidate,
   KpiItem,
+  ListColumnId,
   MeasureId,
   PresentationKind,
   QuerySpec,
@@ -61,6 +63,61 @@ const DIMENSION_LABEL: Record<string, string> = {
   rejection_reason: 'Rejection reason',
 };
 
+const LIST_COLUMN_LABEL: Record<ListColumnId, string> = {
+  customer_number: 'Customer number',
+  full_name: 'Name',
+  applicant_name: 'Applicant',
+  application_number: 'Application number',
+  transaction_ref: 'Transaction ref',
+  segment: 'Segment',
+  branch: 'Branch',
+  city: 'City',
+  region: 'Region',
+  status: 'Status',
+  onboarded_at: 'Onboarded',
+  submitted_at: 'Submitted',
+  decided_at: 'Decided',
+  rejection_reason: 'Rejection reason',
+  customer: 'Customer',
+  amount: 'Amount',
+  channel: 'Channel',
+  txn_type: 'Type',
+  occurred_at: 'Date',
+  code: 'Code',
+  name: 'Name',
+};
+
+const LIST_COLUMN_FORMAT: Record<ListColumnId, ValueFormat> = {
+  customer_number: 'text',
+  full_name: 'text',
+  applicant_name: 'text',
+  application_number: 'text',
+  transaction_ref: 'text',
+  segment: 'text',
+  branch: 'text',
+  city: 'text',
+  region: 'text',
+  status: 'text',
+  onboarded_at: 'date',
+  submitted_at: 'date',
+  decided_at: 'date',
+  rejection_reason: 'text',
+  customer: 'text',
+  amount: 'currency',
+  channel: 'text',
+  txn_type: 'text',
+  occurred_at: 'date',
+  code: 'text',
+  name: 'text',
+};
+
+const DATASET_NOUN: Record<QuerySpec['dataset'], string> = {
+  customers: 'customers',
+  branches: 'branches',
+  onboarding: 'applications',
+  transactions: 'transactions',
+};
+
 function formatValue(value: string | number | null, format: ValueFormat): string {
   if (value === null) return '—';
   if (format === 'currency') return formatCurrency(asNumber(value));
@@ -71,6 +128,16 @@ function formatValue(value: string | number | null, format: ValueFormat): string
 }
 
 function buildTable(spec: QuerySpec, rows: QueryRow[]): TableSpec {
+  if (spec.intent === 'list') {
+    return {
+      columns: (spec.columns ?? []).map((column) => ({
+        key: column,
+        label: LIST_COLUMN_LABEL[column],
+        format: LIST_COLUMN_FORMAT[column],
+      })),
+      rows,
+    };
+  }
   const columns: TableColumn[] = [];
   for (const dimension of spec.dimensions) {
     columns.push({
@@ -93,6 +160,7 @@ function buildTable(spec: QuerySpec, rows: QueryRow[]): TableSpec {
 }
 
 function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
+  if (spec.intent === 'list') return undefined;
   if (rows.length === 0 || spec.measures.length === 0) return undefined;
   const primary = spec.measures[0];
   if (!primary) return undefined;
@@ -170,6 +238,7 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
 }
 
 function buildKpis(spec: QuerySpec, rows: QueryRow[]): KpiItem[] {
+  if (spec.intent === 'list') return [];
   if (rows.length === 1 && spec.dimensions.length === 0) {
     const row = rows[0];
     if (!row) return [];
@@ -202,7 +271,29 @@ function describeFilters(spec: QuerySpec): string[] {
   });
 }
 
-function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): string {
+function buildAnswerText(
+  question: string,
+  spec: QuerySpec,
+  rows: QueryRow[],
+  totalCount?: number,
+): string {
+  if (spec.intent === 'list') {
+    const noun = DATASET_NOUN[spec.dataset];
+    const total = totalCount ?? rows.length;
+    if (total === 0) {
+      return `No matching ${noun} were found for “${question}”. Try removing a filter.`;
+    }
+    const offset = spec.offset ?? 0;
+    const start = total === 0 ? 0 : offset + 1;
+    const end = offset + rows.length;
+    if (total <= rows.length && offset === 0) {
+      return `Here ${total === 1 ? 'is' : 'are'} ${formatNumber(total)} ${
+        total === 1 ? noun.replace(/s$/, '') : noun
+      }. The table lists the matching records.`;
+    }
+    return `Showing ${formatNumber(start)}–${formatNumber(end)} of ${formatNumber(total)} ${noun}. The table is limited to ${spec.limit ?? 50} rows.`;
+  }
+
   if (rows.length === 0) {
     return `No matching records were found for “${question}”. Try widening the date range or removing a filter.`;
   }
@@ -317,7 +408,9 @@ function choosePresentations(
   }
 
   let defaultPresentation: PresentationKind = 'table';
-  if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {
+  if (spec.intent === 'list') {
+    defaultPresentation = 'table';
+  } else if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {
     defaultPresentation = 'kpi';
   } else if (chart?.kind === 'line') {
     defaultPresentation = 'line';
@@ -338,6 +431,9 @@ export function presentAnswer(args: {
   templateId: string;
   assumptions?: string[];
   followUps?: string[];
+  totalCount?: number;
+  provider?: AiProviderId;
+  providerLabel?: string;
 }): AnalystAnswer {
   const table = buildTable(args.spec, args.rows);
   const chart = pivotChart(args.spec, args.rows);
@@ -347,7 +443,7 @@ export function presentAnswer(args: {
   const answer: AnalystAnswer = {
     status: 'answered',
     question: args.question,
-    answerText: buildAnswerText(args.question, args.spec, args.rows),
+    answerText: buildAnswerText(args.question, args.spec, args.rows, args.totalCount),
     presentations,
     defaultPresentation,
     explanation: {
@@ -355,6 +451,7 @@ export function presentAnswer(args: {
       templateId: args.templateId,
       templateLabel: args.compiled.templateLabel,
       rowCount: args.rows.length,
+      ...(args.totalCount !== undefined ? { totalCount: args.totalCount } : {}),
       filters: describeFilters(args.spec),
       confidence: args.confidence,
       interpretation: args.interpretation,
@@ -368,16 +465,20 @@ export function presentAnswer(args: {
   if (chart) answer.chart = chart;
   if (args.assumptions && args.assumptions.length > 0) answer.assumptions = args.assumptions;
   if (args.followUps && args.followUps.length > 0) answer.followUps = args.followUps;
+  if (args.provider) answer.provider = args.provider;
+  if (args.providerLabel) answer.providerLabel = args.providerLabel;
   return answer;
 }
 
 export function presentNonQuery(args: {
   question: string;
-  status: 'unsupported' | 'unsafe' | 'clarify';
+  status: 'unsupported' | 'unsafe' | 'clarify' | 'chat';
   message: string;
   suggestions: string[];
   confidence: number;
   candidates?: ClarificationCandidate[];
+  provider?: AiProviderId;
+  providerLabel?: string;
 }): AnalystAnswer {
   const answer: AnalystAnswer = {
     status: args.status,
@@ -388,7 +489,12 @@ export function presentNonQuery(args: {
     explanation: {
       tables: [],
       templateId: 'none',
-      templateLabel: args.status === 'clarify' ? 'Needs clarification' : 'No query executed',
+      templateLabel:
+        args.status === 'clarify'
+          ? 'Needs clarification'
+          : args.status === 'chat'
+            ? 'Conversation'
+            : 'No query executed',
       rowCount: 0,
       filters: [],
       confidence: args.confidence,
@@ -398,5 +504,7 @@ export function presentNonQuery(args: {
     suggestions: args.suggestions,
   };
   if (args.candidates && args.candidates.length > 0) answer.candidates = args.candidates;
+  if (args.provider) answer.provider = args.provider;
+  if (args.providerLabel) answer.providerLabel = args.providerLabel;
   return answer;
 }

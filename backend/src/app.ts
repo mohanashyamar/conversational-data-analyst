@@ -17,7 +17,7 @@ export function createApp(): express.Express {
     }),
   );
   app.use(requestContext);
-  app.use(express.json({ limit: '16kb' }));
+  app.use(express.json({ limit: '64kb' }));
   app.use('/api', apiRouter);
   app.use((_req, res) => {
     sendFailure(res, 404, 'NOT_FOUND', 'That endpoint does not exist.');

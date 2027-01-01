@@ -51,6 +51,9 @@ export function AssistantMessage({
   return (
     <div className="bubble assistant">
       <p className="answer-text">{answer.answerText}</p>
+      {answer.providerLabel ? (
+        <p className="provider-label">Answered with {answer.providerLabel}</p>
+      ) : null}
 
       {answer.assumptions && answer.assumptions.length > 0 ? (
         <div className="assumptions" aria-label="Assumptions used">
@@ -162,7 +165,17 @@ export function AssistantMessage({
             {explanation.templateId} — {explanation.templateLabel}
           </dd>
           <dt>Rows</dt>
-          <dd>{explanation.rowCount}</dd>
+          <dd>
+            {explanation.totalCount !== undefined
+              ? `${explanation.rowCount} shown of ${explanation.totalCount}`
+              : explanation.rowCount}
+          </dd>
+          {answer.providerLabel ? (
+            <>
+              <dt>Provider</dt>
+              <dd>{answer.providerLabel}</dd>
+            </>
+          ) : null}
           <dt>Filters</dt>
           <dd>{explanation.filters.join('; ') || 'None'}</dd>
           <dt>Confidence</dt>

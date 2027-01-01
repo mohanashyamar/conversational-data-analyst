@@ -38,7 +38,7 @@ describe('Grok analyst', () => {
     expect(xaiChatCompletionsUrl('https://api.x.ai/v1')).toBe(
       'https://api.x.ai/v1/chat/completions',
     );
-    expect(DEFAULT_GROK_MODEL).toBe('grok-4-latest');
+    expect(DEFAULT_GROK_MODEL).toBe('grok-4.7');
   });
 
   it('reads XAI_API_KEY and accepts GROK_API_KEY as an alias', () => {
@@ -91,32 +91,41 @@ describe('Grok analyst', () => {
     expect(interpretation.spec?.dimensions).toEqual(['quarter']);
   });
 
-  it('rejects malformed JSON safely', async () => {
-    const analyst = new GrokAnalyst({ client: clientReturning('not-json') });
-    const interpretation = await analyst.interpret('Show monthly volume', context);
-    expect(interpretation.kind).toBe('unsafe');
-    expect(interpretation.spec).toBeNull();
-    expect(interpretation.rationale).toMatch(/JSON/i);
+  it('repairs invalid JSON once, then falls back to the mock analyst', async () => {
+    let calls = 0;
+    const analyst = new GrokAnalyst({
+      client: {
+        async complete() {
+          calls += 1;
+          return 'not-json';
+        },
+      },
+    });
+    const interpretation = await analyst.interpret('Show monthly transaction volume.', context);
+    expect(calls).toBe(2);
+    expect(interpretation.kind).toBe('query');
+    expect(interpretation.spec).toBeTruthy();
+    expect(interpretation.rationale).toMatch(/mock interpreter/i);
   });
 
-  it('rejects oversized model output safely', async () => {
+  it('falls back after oversized model output', async () => {
     const analyst = new GrokAnalyst({
       client: clientReturning(`{"kind":"query","spec":${'x'.repeat(9000)}}`),
     });
-    const interpretation = await analyst.interpret('Show monthly volume', context);
-    expect(interpretation.kind).toBe('unsafe');
-    expect(interpretation.spec).toBeNull();
-    expect(interpretation.rationale).toMatch(/size/i);
+    const interpretation = await analyst.interpret('Show monthly transaction volume.', context);
+    expect(interpretation.kind).toBe('query');
+    expect(interpretation.spec).toBeTruthy();
   });
 
-  it('rejects SQL emitted by the model and never compiles it', async () => {
+  it('never compiles SQL emitted by the model', async () => {
     const analyst = new GrokAnalyst({
       client: clientReturning('SELECT * FROM customers'),
     });
     const interpretation = await analyst.interpret('list customers', context);
-    expect(interpretation.kind).toBe('unsafe');
-    expect(interpretation.spec).toBeNull();
-    expect(() => compileQuery(interpretation.spec)).toThrow();
+    expect(interpretation.spec?.intent).toBe('list');
+    const compiled = compileQuery(interpretation.spec);
+    expect(compiled.sql.toLowerCase()).not.toContain('select * from customers');
+    expect(compiled.sql).toContain('?');
   });
 
   it('rejects unknown tables, columns, and values', () => {
@@ -169,8 +178,7 @@ describe('Grok analyst', () => {
       ),
     });
     const interpretation = await analyst.interpret('Show customer salaries', context);
-    expect(interpretation.kind).toBe('unsafe');
-    expect(interpretation.spec).toBeNull();
+    expect(interpretation.spec?.dimensions ?? []).not.toContain('salary');
   });
 
   it('accepts a validated clarify response and does not execute a spec', () => {

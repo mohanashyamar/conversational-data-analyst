@@ -35,6 +35,10 @@ export const TEMPLATE_QUESTIONS: Record<string, string> = {
   monthly_rejection_rate: 'Show the monthly rejection rate.',
   overall_rejection_rate: 'What is the overall rejection rate?',
   onboarding_by_segment: 'Show onboarding applications by customer segment.',
+  list_customers: 'Show the customer list.',
+  list_branches: 'List all branches.',
+  list_applications: 'List onboarding applications.',
+  list_transactions: 'List transactions.',
 };
 
 const CAPABILITY_HINT =
@@ -63,6 +67,13 @@ export function metaGuidance(question: string): string | null {
   }
   if (/^(help|what can you do|what can you answer|who are you)$/.test(text)) {
     return `${CAPABILITY_HINT} I only run allow-listed, read-only queries.`;
+  }
+  if (
+    /^(what data do you have|what data is available|what tables|what can i ask|what do you know|describe the data|what is in the dataset)$/.test(
+      text,
+    )
+  ) {
+    return 'This demo covers branches, customers, onboarding applications, and transactions for 2025–2026. Ask for rates, trends, rankings, or a record list such as “show all customers”.';
   }
   return null;
 }
@@ -332,7 +343,11 @@ export function mixedIntentCandidates(text: string): string[] | null {
   if (/\bonboard|\bapplication/.test(text) && !/\breject|\bdecline|\bapprov|\bpending/.test(text)) {
     families.push('onboarding');
   }
-  if (/\bcustomer/.test(text) && !/\btransaction|\bonboard|\bapplication/.test(text)) {
+  const withoutSegment = text.replace(/\bcustomer segments?\b/g, 'segment');
+  if (
+    /\bcustomers?\b/.test(withoutSegment) &&
+    !/\btransaction|\bonboard|\bapplication/.test(text)
+  ) {
     families.push('customer');
   }
   if (families.length < 2) return null;

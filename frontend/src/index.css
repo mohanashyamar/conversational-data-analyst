@@ -318,6 +318,12 @@ button {
   font-size: 1.02rem;
 }
 
+.provider-label {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .assumptions {
   margin: 0 0 12px;
   padding: 10px 12px;

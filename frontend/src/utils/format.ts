@@ -15,6 +15,9 @@ export function formatCell(value: string | number | null, format: ValueFormat): 
   if (format === 'number' && typeof value === 'number') {
     return new Intl.NumberFormat('en-IN').format(value);
   }
+  if (format === 'date' && typeof value === 'string') {
+    return value;
+  }
   if (format === 'month' && typeof value === 'string') {
     const match = /^(\d{4})-(\d{2})$/.exec(value);
     if (!match?.[1] || !match[2]) return value;

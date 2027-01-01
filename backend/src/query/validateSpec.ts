@@ -9,9 +9,13 @@ import {
   ALLOWED_SEGMENTS,
   DATASET_DIMENSIONS,
   DATASET_FILTERS,
+  DATASET_LIST_COLUMNS,
   DATASET_MEASURES,
+  DEFAULT_LIST_COLUMNS,
+  DEFAULT_LIST_LIMIT,
   MAX_FILTER_VALUES,
   MAX_LIMIT,
+  MAX_LIST_OFFSET,
   QuerySecurityError,
 } from '../security/allowlist.js';
 
@@ -42,6 +46,29 @@ const measureSchema = z.enum([
 ]);
 const filterFieldSchema = z.enum(['segment', 'branch', 'status', 'date', 'channel', 'city']);
 const filterOpSchema = z.enum(['eq', 'in', 'gte', 'lte']);
+const listColumnSchema = z.enum([
+  'customer_number',
+  'full_name',
+  'applicant_name',
+  'application_number',
+  'transaction_ref',
+  'segment',
+  'branch',
+  'city',
+  'region',
+  'status',
+  'onboarded_at',
+  'submitted_at',
+  'decided_at',
+  'rejection_reason',
+  'customer',
+  'amount',
+  'channel',
+  'txn_type',
+  'occurred_at',
+  'code',
+  'name',
+]);
 
 const filterValueSchema = z.union([
   z.string().min(1).max(80),
@@ -55,8 +82,10 @@ const filterValueSchema = z.union([
 export const querySpecSchema = z
   .object({
     dataset: datasetSchema,
+    intent: z.enum(['aggregate', 'list']).optional(),
     dimensions: z.array(dimensionSchema).max(3),
-    measures: z.array(measureSchema).min(1).max(4),
+    measures: z.array(measureSchema).max(4),
+    columns: z.array(listColumnSchema).max(8).optional(),
     filters: z
       .array(
         z.object({
@@ -70,10 +99,12 @@ export const querySpecSchema = z
       .object({
         measure: measureSchema.optional(),
         dimension: dimensionSchema.optional(),
+        column: listColumnSchema.optional(),
         direction: z.enum(['asc', 'desc']),
       })
       .optional(),
     limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+    offset: z.number().int().min(0).max(MAX_LIST_OFFSET).optional(),
   })
   .strict();
 
@@ -101,23 +132,63 @@ export function validateQuerySpec(input: unknown): QuerySpec {
   }
 
   const spec = parsed.data as QuerySpec;
+  const intent = spec.intent ?? 'aggregate';
   const allowedDimensions = DATASET_DIMENSIONS[spec.dataset];
   const allowedMeasures = DATASET_MEASURES[spec.dataset];
   const allowedFilters = DATASET_FILTERS[spec.dataset];
+  const allowedColumns = DATASET_LIST_COLUMNS[spec.dataset];
 
-  for (const dimension of spec.dimensions) {
-    if (!allowedDimensions.includes(dimension)) {
-      throw new QuerySecurityError(
-        `Dimension "${dimension}" is not allowed on dataset "${spec.dataset}".`,
-      );
+  if (intent === 'list') {
+    if (spec.measures.length > 0) {
+      throw new QuerySecurityError('List queries cannot include aggregate measures.');
     }
-  }
+    if (spec.dimensions.length > 0) {
+      throw new QuerySecurityError('List queries cannot include grouping dimensions.');
+    }
+    const columns =
+      spec.columns && spec.columns.length > 0
+        ? spec.columns
+        : [...DEFAULT_LIST_COLUMNS[spec.dataset]];
+    if (columns.length === 0) {
+      throw new QuerySecurityError('List queries require at least one allow-listed column.');
+    }
+    for (const column of columns) {
+      if (!allowedColumns.includes(column)) {
+        throw new QuerySecurityError(
+          `Column "${column}" is not allowed on dataset "${spec.dataset}".`,
+        );
+      }
+    }
+    spec.intent = 'list';
+    spec.columns = columns;
+    spec.measures = [];
+    spec.dimensions = [];
+    if (spec.limit === undefined) spec.limit = DEFAULT_LIST_LIMIT;
+    if (spec.offset === undefined) spec.offset = 0;
+  } else {
+    if (spec.measures.length < 1) {
+      throw new QuerySecurityError('Aggregate queries require at least one measure.');
+    }
+    if (spec.columns && spec.columns.length > 0) {
+      throw new QuerySecurityError('Aggregate queries cannot include list columns.');
+    }
+    if (spec.offset !== undefined && spec.offset !== 0) {
+      throw new QuerySecurityError('Offset is only supported for list queries.');
+    }
+    for (const dimension of spec.dimensions) {
+      if (!allowedDimensions.includes(dimension)) {
+        throw new QuerySecurityError(
+          `Dimension "${dimension}" is not allowed on dataset "${spec.dataset}".`,
+        );
+      }
+    }
 
-  for (const measure of spec.measures) {
-    if (!allowedMeasures.includes(measure)) {
-      throw new QuerySecurityError(
-        `Measure "${measure}" is not allowed on dataset "${spec.dataset}".`,
-      );
+    for (const measure of spec.measures) {
+      if (!allowedMeasures.includes(measure)) {
+        throw new QuerySecurityError(
+          `Measure "${measure}" is not allowed on dataset "${spec.dataset}".`,
+        );
+      }
     }
   }
 
@@ -159,6 +230,9 @@ export function validateQuerySpec(input: unknown): QuerySpec {
   }
   if (spec.orderBy?.dimension && !spec.dimensions.includes(spec.orderBy.dimension)) {
     throw new QuerySecurityError('orderBy.dimension must be one of the selected dimensions.');
+  }
+  if (spec.orderBy?.column && !(spec.columns ?? []).includes(spec.orderBy.column)) {
+    throw new QuerySecurityError('orderBy.column must be one of the selected list columns.');
   }
 
   return spec;

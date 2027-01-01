@@ -3,6 +3,7 @@ import type { ApiSuccess, HealthPayload, SuggestionItem } from '@cda/shared';
 import { EXAMPLE_QUESTIONS } from '@cda/shared';
 import { config } from '../config.js';
 import { databaseFileExists, getReadOnlyDb } from '../db/connection.js';
+import { configuredProviderNames } from '../nlu/createAnalyst.js';
 import { answerQuestion } from '../pipeline/answerQuestion.js';
 import { requestIdOf } from './errors.js';
 import { askBodySchema } from './validation.js';
@@ -15,6 +16,7 @@ apiRouter.get('/health', (_req, res) => {
     status: ready ? 'ok' : 'degraded',
     database: ready ? 'ready' : 'missing',
     aiProvider: config.aiProvider,
+    aiProviders: configuredProviderNames(),
   };
   const body: ApiSuccess<HealthPayload> = {
     success: true,
@@ -63,8 +65,12 @@ apiRouter.get('/overview', (_req, res, next) => {
 
 apiRouter.post('/ask', async (req, res, next) => {
   try {
-    const { question } = askBodySchema.parse(req.body);
-    const { answer, cached } = await answerQuestion(question);
+    const { question, history } = askBodySchema.parse(req.body);
+    const turns = (history ?? []).map((turn) => ({
+      question: turn.question,
+      ...(turn.answerText ? { answerText: turn.answerText } : {}),
+    }));
+    const { answer, cached } = await answerQuestion(question, turns);
     const body: ApiSuccess<typeof answer> = {
       success: true,
       data: answer,

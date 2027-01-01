@@ -95,7 +95,14 @@ export default function App() {
     ];
 
     try {
-      const answer = await askQuestion(trimmed);
+      const historyTurns = turns
+        .filter((turn) => turn.answer)
+        .slice(-6)
+        .map((turn) => ({
+          question: turn.question,
+          ...(turn.answer?.answerText ? { answerText: turn.answer.answerText } : {}),
+        }));
+      const answer = await askQuestion(trimmed, historyTurns);
       setTurns((current) =>
         current.map((turn) => (turn.id === id ? { id, question: trimmed, answer } : turn)),
       );

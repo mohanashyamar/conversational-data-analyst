@@ -59,6 +59,28 @@ describe('API', () => {
     expect(response.body.data.answerText).toMatch(/SME/);
   });
 
+  it('answers approval rate by customer segment', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: 'What is the approval rate by customer segment?' });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.table.rows.length).toBe(3);
+    expect(response.body.data.answerText.toLowerCase()).toMatch(/approval|%/);
+  });
+
+  it('returns a limited customer list with a total count', async () => {
+    const response = await request(app)
+      .post('/api/ask')
+      .send({ question: 'give me the customer list' });
+    expect(response.body.data.status).toBe('answered');
+    expect(response.body.data.defaultPresentation).toBe('table');
+    expect(response.body.data.table.rows.length).toBe(50);
+    expect(response.body.data.explanation.totalCount).toBeGreaterThan(50);
+    expect(response.body.data.answerText).toMatch(/of \d/);
+    expect(response.body.data.explanation.sqlPreview.toLowerCase()).toContain('limit ? offset ?');
+    expect(response.body.data.provider).toBe('mock');
+  });
+
   it('returns the top five customers by transaction value', async () => {
     const response = await request(app)
       .post('/api/ask')

@@ -1,33 +1,47 @@
-import type { AnalystAnswer } from '@cda/shared';
+import type { AnalystAnswer, ConversationTurn } from '@cda/shared';
 import { buildAssumptions, buildFollowUps } from '../nlu/clarify.js';
 import { BRANCH_CATALOG, CITY_CATALOG } from '../nlu/lexicon.js';
 import { createAnalyst } from '../nlu/createAnalyst.js';
 import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
-import { executeCompiledQuery } from '../query/executor.js';
+import { executeCompiledCount, executeCompiledQuery } from '../query/executor.js';
 import { QuerySecurityError } from '../security/allowlist.js';
 
 const analyst = createAnalyst();
 const cache = new TtlCache<AnalystAnswer>();
 
-function cacheKey(question: string): string {
-  return question.trim().toLowerCase().replace(/\s+/g, ' ');
+function cacheKey(question: string, history: ConversationTurn[]): string {
+  const previous = history
+    .slice(-3)
+    .map((turn) => turn.question.trim().toLowerCase())
+    .join('|');
+  return `${question.trim().toLowerCase().replace(/\s+/g, ' ')}::${previous}`;
 }
 
 export async function answerQuestion(
   question: string,
+  history: ConversationTurn[] = [],
 ): Promise<{ answer: AnalystAnswer; cached: boolean }> {
-  const key = cacheKey(question);
+  const key = cacheKey(question, history);
   const hit = cache.get(key);
   if (hit) {
     return { answer: hit, cached: true };
   }
 
-  const interpretation = await analyst.interpret(question, {
-    knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
-    knownCities: [...CITY_CATALOG],
-  });
+  const interpretation = await analyst.interpret(
+    question,
+    {
+      knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
+      knownCities: [...CITY_CATALOG],
+    },
+    history,
+  );
+
+  const providerFields = {
+    ...(interpretation.provider ? { provider: interpretation.provider } : {}),
+    ...(interpretation.providerLabel ? { providerLabel: interpretation.providerLabel } : {}),
+  };
 
   if (interpretation.kind === 'clarify') {
     const answer = presentNonQuery({
@@ -37,6 +51,7 @@ export async function answerQuestion(
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
       ...(interpretation.candidates ? { candidates: interpretation.candidates } : {}),
+      ...providerFields,
     });
     cache.set(key, answer);
     return { answer, cached: false };
@@ -45,10 +60,16 @@ export async function answerQuestion(
   if (interpretation.kind !== 'query' || !interpretation.spec) {
     const answer = presentNonQuery({
       question,
-      status: interpretation.kind === 'unsafe' ? 'unsafe' : 'unsupported',
+      status:
+        interpretation.kind === 'unsafe'
+          ? 'unsafe'
+          : interpretation.kind === 'chat'
+            ? 'chat'
+            : 'unsupported',
       message: interpretation.rationale,
       suggestions: interpretation.suggestions,
       confidence: interpretation.confidence,
+      ...providerFields,
     });
     cache.set(key, answer);
     return { answer, cached: false };
@@ -57,6 +78,7 @@ export async function answerQuestion(
   try {
     const compiled = compileQuery(interpretation.spec);
     const rows = executeCompiledQuery(compiled);
+    const totalCount = executeCompiledCount(compiled);
     const templateId = interpretation.templateId ?? compiled.templateId;
     const assumptions =
       interpretation.assumptions ??
@@ -76,6 +98,8 @@ export async function answerQuestion(
       templateId,
       assumptions,
       followUps,
+      ...(totalCount !== undefined ? { totalCount } : {}),
+      ...providerFields,
     });
     cache.set(key, answer);
     return { answer, cached: false };

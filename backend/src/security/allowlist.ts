@@ -1,4 +1,4 @@
-import type { DatasetId, DimensionId, FilterField, MeasureId } from '@cda/shared';
+import type { DatasetId, DimensionId, FilterField, ListColumnId, MeasureId } from '@cda/shared';
 
 export const ALLOWED_TABLES = [
   'branches',
@@ -88,6 +88,72 @@ export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
   branches: ['city', 'branch'],
 };
 
+export const DATASET_LIST_COLUMNS: Record<DatasetId, readonly ListColumnId[]> = {
+  customers: [
+    'customer_number',
+    'full_name',
+    'segment',
+    'branch',
+    'city',
+    'status',
+    'onboarded_at',
+  ],
+  branches: ['code', 'name', 'city', 'region'],
+  onboarding: [
+    'application_number',
+    'applicant_name',
+    'segment',
+    'branch',
+    'city',
+    'submitted_at',
+    'decided_at',
+    'status',
+    'rejection_reason',
+  ],
+  transactions: [
+    'transaction_ref',
+    'customer',
+    'amount',
+    'channel',
+    'txn_type',
+    'occurred_at',
+    'branch',
+    'city',
+    'segment',
+  ],
+};
+
+export const DEFAULT_LIST_COLUMNS: Record<DatasetId, readonly ListColumnId[]> = {
+  customers: [
+    'customer_number',
+    'full_name',
+    'segment',
+    'branch',
+    'city',
+    'status',
+    'onboarded_at',
+  ],
+  branches: ['code', 'name', 'city', 'region'],
+  onboarding: [
+    'application_number',
+    'applicant_name',
+    'segment',
+    'branch',
+    'submitted_at',
+    'status',
+    'rejection_reason',
+  ],
+  transactions: [
+    'transaction_ref',
+    'customer',
+    'amount',
+    'channel',
+    'txn_type',
+    'occurred_at',
+    'branch',
+  ],
+};
+
 export const ALLOWED_SEGMENTS = ['Retail', 'SME', 'Corporate'] as const;
 export const ALLOWED_APP_STATUSES = ['approved', 'rejected', 'pending'] as const;
 export const ALLOWED_CUSTOMER_STATUSES = ['Active', 'Dormant', 'Closed'] as const;
@@ -117,6 +183,8 @@ export const ALLOWED_CITIES = [
 ] as const;
 
 export const MAX_LIMIT = 50;
+export const DEFAULT_LIST_LIMIT = 50;
+export const MAX_LIST_OFFSET = 5_000;
 export const MAX_FILTER_VALUES = 12;
 
 const FORBIDDEN_SQL =

@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { config } from '../config.js';
 
+const historyTurnSchema = z
+  .object({
+    question: z.string().trim().min(1).max(config.maxQuestionLength),
+    answerText: z.string().max(2_000).optional(),
+    spec: z.unknown().optional(),
+  })
+  .strict();
+
 export const askBodySchema = z
   .object({
     question: z
@@ -11,5 +19,6 @@ export const askBodySchema = z
         config.maxQuestionLength,
         `Questions must be ${config.maxQuestionLength} characters or fewer.`,
       ),
+    history: z.array(historyTurnSchema).max(8).optional(),
   })
   .strict();

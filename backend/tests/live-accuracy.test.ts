@@ -42,7 +42,7 @@ describe('live accuracy regressions', () => {
     expect(pune.rejection_rate).toBe(24.24);
     expect(pune.rejected_count).toBe(8);
     expect(data.answerText).toMatch(/Jaipur MI Road/);
-    expect(data.answerText).toMatch(/36\.8%/);
+    expect(data.answerText).toMatch(/36\.84%/);
     expect(data.answerText.toLowerCase()).toMatch(/highest/);
   });
 

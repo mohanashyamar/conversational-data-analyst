@@ -1,5 +1,48 @@
 import type { QuerySpec } from '@cda/shared';
+import { CITY_CATALOG } from '../nlu/lexicon.js';
 import type { Interpretation } from '../nlu/types.js';
+
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: left.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= right.length; row += 1) {
+    let diagonal = previous[0] ?? 0;
+    previous[0] = row;
+    for (let column = 1; column <= left.length; column += 1) {
+      const current = previous[column] ?? 0;
+      const substitution = left[column - 1] === right[row - 1] ? 0 : 1;
+      previous[column] = Math.min(
+        (previous[column] ?? 0) + 1,
+        (previous[column - 1] ?? 0) + 1,
+        diagonal + substitution,
+      );
+      diagonal = current;
+    }
+  }
+  return previous[left.length] ?? right.length;
+}
+
+function lookupQuestion(question: string): string {
+  return question.replace(/\b[\p{L}]{5,}\b/gu, (token) => {
+    const lower = token.toLowerCase();
+    const maxDistance = lower.length >= 7 ? 2 : 1;
+    let best: string | null = null;
+    let bestDistance = maxDistance + 1;
+    let ties = 0;
+    for (const city of CITY_CATALOG) {
+      const candidate = city.toLowerCase();
+      if (Math.abs(candidate.length - lower.length) > maxDistance) continue;
+      const distance = editDistance(lower, candidate);
+      if (distance < bestDistance) {
+        best = city;
+        bestDistance = distance;
+        ties = 1;
+      } else if (distance === bestDistance) {
+        ties += 1;
+      }
+    }
+    return best && bestDistance > 0 && bestDistance <= maxDistance && ties === 1 ? best : token;
+  });
+}
 
 function query(
   spec: QuerySpec,
@@ -712,7 +755,7 @@ export function stubInterpretation(question: string): Interpretation {
       ],
     );
   }
-  const spec = SPECS[question];
+  const spec = SPECS[question] ?? SPECS[lookupQuestion(question)];
   if (!spec) {
     return {
       kind: 'unsupported',

@@ -12,6 +12,19 @@ export function contradictoryFilters(spec: QuerySpec): string | null {
     list.push(filter);
     byField.set(filter.field, list);
   }
+  const statusValues = (byField.get('status') ?? [])
+    .filter((filter) => filter.op === 'eq' || filter.op === 'in')
+    .flatMap(valuesOf);
+  const implied = spec.measures.includes('approved_count')
+    ? 'approved'
+    : spec.measures.includes('rejected_count')
+      ? 'rejected'
+      : spec.measures.includes('pending_count')
+        ? 'pending'
+        : null;
+  if (implied && statusValues.some((value) => value !== implied)) {
+    return 'The status filter and the requested count contradict each other.';
+  }
   for (const [field, filters] of byField) {
     const required = filters
       .filter((filter) => filter.op === 'eq' || filter.op === 'in')

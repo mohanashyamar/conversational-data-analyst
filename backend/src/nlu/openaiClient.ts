@@ -211,7 +211,7 @@ export class OpenAiCompatibleClient implements ChatClient {
         'other',
       );
     }
-    if (finishReason === 'length' && !content.includes('{')) {
+    if (finishReason === 'length') {
       throw new LlmRequestError(
         `${label} stopped because max_tokens was too small to finish the JSON plan.`,
         'other',

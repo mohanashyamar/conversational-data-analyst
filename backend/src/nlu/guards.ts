@@ -7,6 +7,15 @@ const PLACE_STOP = new Set([
   'an',
   'this',
   'that',
+  'which',
+  'what',
+  'who',
+  'whom',
+  'whose',
+  'how',
+  'why',
+  'where',
+  'when',
   'each',
   'every',
   'all',
@@ -116,18 +125,72 @@ function looksLikePlaceToken(original: string, token: string): boolean {
   return /^[A-Z]/.test(match[0]);
 }
 
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: left.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= right.length; row += 1) {
+    let diagonal = previous[0] ?? 0;
+    previous[0] = row;
+    for (let column = 1; column <= left.length; column += 1) {
+      const current = previous[column] ?? 0;
+      const substitution = left[column - 1] === right[row - 1] ? 0 : 1;
+      previous[column] = Math.min(
+        (previous[column] ?? 0) + 1,
+        (previous[column - 1] ?? 0) + 1,
+        diagonal + substitution,
+      );
+      diagonal = current;
+    }
+  }
+  return previous[left.length] ?? right.length;
+}
+
+function uniquelyCloseToKnownPlace(token: string): boolean {
+  const candidates = [
+    ...CITY_CATALOG.map((city) => city.toLowerCase()),
+    'bangalore',
+    'bombay',
+    'madras',
+    'calcutta',
+    ...BRANCH_CATALOG.flatMap((branch) => [branch.name.toLowerCase(), ...branch.aliases]),
+  ];
+  const maxDistance = 2;
+  let best = maxDistance + 1;
+  let ties = 0;
+  for (const candidate of candidates) {
+    if (Math.abs(candidate.length - token.length) > maxDistance) continue;
+    const distance = editDistance(token, candidate);
+    if (distance < best) {
+      best = distance;
+      ties = 1;
+    } else if (distance === best) {
+      ties += 1;
+    }
+  }
+  return best <= maxDistance && ties === 1;
+}
+
 export function findUnknownPlace(question: string): string | null {
   const text = normalizeQuestion(question);
   const known = knownPlaceTokens();
 
-  const namedBranch = text.match(/\b([a-z][a-z0-9-]{2,})\s+(?:branch|office|location)\b/);
-  if (
-    namedBranch?.[1] &&
-    !known.has(namedBranch[1]) &&
-    !PLACE_STOP.has(namedBranch[1]) &&
-    looksLikePlaceToken(question, namedBranch[1])
-  ) {
-    return namedBranch[1];
+  const namedBranch = text.match(
+    /\b(?:at|in|for)\s+([a-z][a-z0-9-]+(?:\s+[a-z][a-z0-9-]+){1,3})\s+(?:branch|office|location)\b/,
+  );
+  if (namedBranch?.[1]) {
+    const phrase = namedBranch[1];
+    const tokens = phrase.split(/\s+/);
+    const questionWord = tokens.every((token) => PLACE_STOP.has(token) || token.length <= 2);
+    const knownPhrase =
+      known.has(phrase) ||
+      tokens.every((token) => known.has(token) || PLACE_STOP.has(token)) ||
+      BRANCH_CATALOG.some(
+        (branch) =>
+          branch.name.toLowerCase() === phrase ||
+          (branch.aliases as readonly string[]).includes(phrase),
+      );
+    if (!questionWord && !knownPhrase && tokens.length >= 2) {
+      return phrase;
+    }
   }
 
   const nonPlaces = new Set([
@@ -200,6 +263,7 @@ export function findUnknownPlace(question: string): string | null {
     if (placeTokens.length === 1 && (placeTokens[0]?.length ?? 0) >= 4) {
       const candidate = placeTokens[0] ?? '';
       if (!looksLikePlaceToken(question, candidate)) continue;
+      if (uniquelyCloseToKnownPlace(candidate)) continue;
       return candidate;
     }
   }
@@ -269,7 +333,7 @@ export function questionGuardMessage(question: string): string | null {
 
   const unknownPlace = findUnknownPlace(question);
   if (unknownPlace) {
-    return `${unknownPlace} isn't in the data; available cities are Mumbai, Delhi, Bengaluru, Hyderabad, Chennai, Pune, Kolkata, Ahmedabad, and Jaipur.`;
+    return `I do not have a place named “${unknownPlace}”. Available cities are Mumbai, Delhi, Bengaluru, Hyderabad, Chennai, Pune, Kolkata, Ahmedabad, and Jaipur.`;
   }
 
   const invalidTopN = findInvalidTopN(question);

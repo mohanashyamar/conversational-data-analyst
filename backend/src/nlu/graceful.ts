@@ -181,11 +181,6 @@ function branchCandidates(): Array<{ alias: string; canonical: string }> {
   return items;
 }
 
-function replaceToken(question: string, from: string, to: string): string {
-  const pattern = new RegExp(`\\b${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'ig');
-  return question.replace(pattern, to);
-}
-
 function lastDay(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
@@ -251,7 +246,7 @@ function outOfRangeYear(question: string): string | null {
 
 function rewriteEntities(question: string): { question: string; notes: string[] } {
   const notes: string[] = [];
-  let next = question;
+  const next = question;
   const tokens = normalizeQuestion(question).split(/\s+/).filter(Boolean);
   const cities = cityCandidates();
   const branches = branchCandidates();
@@ -286,44 +281,39 @@ function rewriteEntities(question: string): { question: string; notes: string[] 
     }
     const city = closestUnique(token, cities);
     if (city && city.alias !== token) {
-      next = replaceToken(next, token, city.canonical);
       notes.push(`I took ${token} to mean ${city.canonical}.`);
       continue;
     }
     const branch = closestUnique(token, branches);
     if (branch && branch.alias !== token && token.length >= 5) {
-      next = replaceToken(next, token, branch.canonical);
       notes.push(`I took ${token} to mean ${branch.canonical}.`);
     }
   }
 
-  const branchPhrase = next.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+(?:branch|office)\b/);
-  if (branchPhrase?.[1]) {
-    const phrase = branchPhrase[1];
-    const knownBranch = BRANCH_CATALOG.some(
-      (branch) =>
-        branch.name.toLowerCase() === phrase.toLowerCase() ||
-        (branch.aliases as readonly string[]).includes(phrase.toLowerCase()),
-    );
-    if (!knownBranch) {
-      const close = closestUnique(phrase.toLowerCase(), branches);
-      if (close) {
-        next = next.replace(phrase, close.canonical);
-        notes.push(`I took ${phrase} to mean ${close.canonical}.`);
-      }
-    }
-  }
+  return { question: next, notes: [...new Set(notes)] };
+}
 
-  return { question: next, notes };
+function branchPhraseMatches(phrase: string): boolean {
+  const tokens = phrase.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = BRANCH_CATALOG.filter((branch) => {
+    const names = [branch.name.toLowerCase(), ...branch.aliases];
+    return names.some((name) => {
+      const parts = name.split(/\s+/);
+      if (parts.length !== tokens.length) return false;
+      return parts.every((part, index) => editDistance(tokens[index] ?? '', part) <= 1);
+    });
+  });
+  return matches.length === 1;
 }
 
 function unknownNamedPlace(question: string): string | null {
-  const match = question.match(/\b(?:in|at)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/);
+  const match = question.match(/\b(?:in|at)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})\b/);
   if (!match?.[1]) return null;
-  const place = match[1];
+  const place = match[1].replace(/\s+branch$/i, '');
   const lower = place.toLowerCase();
   if (CITY_ALIASES[lower]) return null;
   if (CITY_CATALOG.some((city) => city.toLowerCase() === lower)) return null;
+  if (branchPhraseMatches(place)) return null;
   if (BRANCH_CATALOG.some((branch) => branch.name.toLowerCase().startsWith(lower))) return null;
   if (
     BRANCH_CATALOG.some(
@@ -382,13 +372,17 @@ export function interpretLine(parts: {
 }): string {
   if (parts.blocked) return `Interpreted as: ${parts.blocked}`;
   const bits = [
-    parts.dataset,
-    parts.measures?.length ? `measure ${parts.measures.join(', ')}` : null,
-    parts.dateField ? `date column ${parts.dateField}` : null,
-    parts.period ? `period ${parts.period}` : null,
-    parts.filters?.length ? `filters ${parts.filters.join('; ')}` : 'no extra filters',
-    ...(parts.notes ?? []),
-  ].filter(Boolean);
+    ...new Set(
+      [
+        parts.dataset,
+        parts.measures?.length ? `measure ${parts.measures.join(', ')}` : null,
+        parts.dateField ? `date column ${parts.dateField}` : null,
+        parts.period ? `period ${parts.period}` : null,
+        parts.filters?.length ? `filters ${parts.filters.join('; ')}` : 'no extra filters',
+        ...(parts.notes ?? []),
+      ].filter((item): item is string => Boolean(item)),
+    ),
+  ];
   return `Interpreted as: ${bits.join(' · ')}`;
 }
 
@@ -426,8 +420,9 @@ export function handleGracefully(
       ? 'credit score'
       : /\bloan balance\b/.test(text)
         ? 'loan balance'
-        : /\b(salary|income|age|gender)\b/.test(text)
-          ? (text.match(/\b(salary|income|age|gender)\b/)?.[1] ?? 'that field')
+        : /\b(salary|income|age|gender|satisfaction|rating|feedback)\b/.test(text)
+          ? (text.match(/\b(salary|income|age|gender|satisfaction|rating|feedback)\b/)?.[1] ??
+            'that field')
           : null;
   if (unavailable) {
     return {
@@ -574,34 +569,6 @@ export function handleGracefully(
     };
   }
 
-  const approvedAndRejected =
-    /\bapproved\b/.test(text) &&
-    /\brejected\b/.test(text) &&
-    /\band\b/.test(text) &&
-    !/\brate\b|\bversus\b|\bvs\b|\bor\b/.test(text);
-  const activeAndClosed =
-    /\bactive\b/.test(text) && /\b(closed|dormant)\b/.test(text) && /\band\b/.test(text);
-  if (approvedAndRejected || activeAndClosed) {
-    const suggestions = approvedAndRejected
-      ? [
-          'How many applications were approved in 2026?',
-          'How many applications were rejected in 2026?',
-        ]
-      : ['How many customers are currently active?', 'How many customers are closed?'];
-    return {
-      question: effective,
-      notes,
-      block: {
-        status: 'clarify',
-        message: approvedAndRejected
-          ? 'An application cannot be both approved and rejected. I can count approved applications or rejected applications separately.'
-          : 'A customer cannot be both active and closed or dormant. I can count those statuses separately.',
-        suggestions,
-        interpretedAs: interpretLine({ blocked: 'contradictory status filters' }),
-      },
-    };
-  }
-
   const branchPhrase = effective.match(/\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,3})\s+branch\b/);
   if (branchPhrase?.[1]) {
     const phrase = branchPhrase[1];
@@ -610,18 +577,27 @@ export function handleGracefully(
         branch.name.toLowerCase() === phrase.toLowerCase() ||
         (branch.aliases as readonly string[]).includes(phrase.toLowerCase()),
     );
-    const close = closestUnique(phrase.toLowerCase(), branchCandidates());
-    if (!knownBranch && !close) {
+    if (!knownBranch && !branchPhraseMatches(phrase)) {
+      const close = closestUnique(phrase.toLowerCase(), branchCandidates());
+      const nearby = close
+        ? ` The closest branch name is ${close.canonical}.`
+        : ` Valid branches are ${VALID_BRANCHES}.`;
       return {
         question: effective,
         notes,
         block: {
           status: 'unsupported',
-          message: `I do not have a branch named “${phrase}”. Valid branches are ${VALID_BRANCHES}.`,
-          suggestions: ['List all branches.', 'How many customers are booked at branches in Pune?'],
+          message: `I do not have a branch named “${phrase}”.${nearby}`,
+          suggestions: [
+            close ? `How many customers are booked at ${close.canonical}?` : 'List all branches.',
+            'How many customers are booked at branches in Pune?',
+          ],
           interpretedAs: interpretLine({ blocked: `unknown branch ${phrase}` }),
         },
       };
+    }
+    if (!knownBranch && branchPhraseMatches(phrase)) {
+      notes.push(`I took ${phrase} to mean the matching branch.`);
     }
   }
 

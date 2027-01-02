@@ -55,6 +55,21 @@ export class ChainAnalyst implements Analyst {
           retryable: error instanceof AnalystProviderError ? error.retryable : true,
         });
         if (/429|rate/i.test(message)) {
+          const retryMatch = message.match(/retry-after=(\d+(?:\.\d+)?)/i);
+          const retryMs = retryMatch?.[1] ? Number(retryMatch[1]) * 1000 : 1_000;
+          const remaining = deadline - Date.now() - 1_000;
+          if (remaining > 0) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(retryMs, remaining, 8_000)),
+            );
+            try {
+              return await provider.interpret(question, context, history);
+            } catch (retryError) {
+              const retryMessage =
+                retryError instanceof Error ? retryError.message : 'provider failed';
+              failures.push(`${provider.name} retry: ${retryMessage}`);
+            }
+          }
           cooldowns.set(provider.name, Date.now() + 15_000);
         }
       }

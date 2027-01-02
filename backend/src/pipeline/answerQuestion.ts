@@ -15,13 +15,38 @@ import {
   looksLikeWriteRequest,
   questionGuardMessage,
 } from '../nlu/guards.js';
-import { looksLikeSql } from '../nlu/extract.js';
-import { ENGLISH_ONLY_EXAMPLES, englishOnlyReply, isClearlyNonEnglish } from '../nlu/language.js';
+import { extractEntities, looksLikeSql } from '../nlu/extract.js';
+import {
+  ENGLISH_ONLY_EXAMPLES,
+  englishOnlyReply,
+  isClearlyNonEnglish,
+  modelSaysNonEnglish,
+} from '../nlu/language.js';
+import {
+  describeSharePopulation,
+  isAdditiveMeasure,
+  shareDenominatorSpec,
+  shareMatchKeys,
+  userAskedForShare,
+} from '../nlu/shareIntent.js';
+import {
+  comparisonDifference,
+  expectedResultShape,
+  inferResultShape,
+  shapeMismatch,
+} from '../nlu/resultShape.js';
+import {
+  numericColumnsNeedUnits,
+  resolveColumnUnit,
+  toPercentPoints,
+  unitFromMeasure,
+  type DeclaredOutput,
+} from '../presentation/units.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
 import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
 import type { Interpretation } from '../nlu/types.js';
-import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
+import { plainInterpretation, presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
@@ -41,6 +66,14 @@ function currentAnalyst() {
     cache.clear();
   }
   return analyst;
+}
+
+function plannerQuestion(question: string): string {
+  const cities = extractEntities(question).cities;
+  if (cities.length !== 1) return question;
+  const city = cities[0];
+  if (!city || question.toLowerCase().includes(city.toLowerCase())) return question;
+  return `${question}\nThe place spelling uniquely matches the city ${city}. Use that city. Do not treat it as an unknown place.`;
 }
 
 function cacheKey(question: string, history: ConversationTurn[]): string {
@@ -96,9 +129,21 @@ export function isRatioColumn(key: string): boolean {
   );
 }
 
-function formatSqlValue(key: string, value: string | number | null): string {
+function formatSqlValue(
+  key: string,
+  value: string | number | null,
+  declared: DeclaredOutput[] = [],
+): string {
   if (value === null) return '—';
   if (typeof value !== 'number') return String(value);
+  const unit = resolveColumnUnit(key, declared);
+  if (unit === 'currency') return formatCurrency(value);
+  if (unit === 'percent' || unit === 'ratio') {
+    const points = toPercentPoints(value, unit);
+    return points === null ? formatNumber(value) : `${points.toFixed(2)}%`;
+  }
+  if (unit === 'days') return `${formatNumber(value)} ${value === 1 ? 'day' : 'days'}`;
+  if (unit === 'count') return formatNumber(value);
   const tokens = columnTokens(key);
   if (
     tokens.some((token) => ['value', 'amount', 'avg', 'average'].includes(token)) &&
@@ -110,54 +155,122 @@ function formatSqlValue(key: string, value: string | number | null): string {
   return formatNumber(value);
 }
 
-function sqlAnswerText(rows: Array<Record<string, string | number | null>>): string {
+function readableSqlLabel(key: string): string {
+  const words = humanLabel(key)
+    .replace(/\bPct\b/g, 'percentage')
+    .replace(/\bAvg\b/g, 'average')
+    .toLowerCase();
+  if (/\bweekend\b/.test(words)) return 'Weekend';
+  if (/\bweekday\b/.test(words) && !/\bday of\b/.test(words)) return 'Weekday';
+  return words.replace(/^\w/, (letter) => letter.toUpperCase());
+}
+
+function sqlInterpretation(sql: string): string {
+  const ctes = new Set(
+    [...sql.matchAll(/(?:\bwith\b|,)\s*([a-z_][a-z0-9_]*)\s+as\s*\(/gi)].map(
+      (match) => match[1]?.toLowerCase() ?? '',
+    ),
+  );
+  const tables = [...sql.matchAll(/\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi)]
+    .map((match) => match[1]?.toLowerCase() ?? '')
+    .filter((table) => table && !ctes.has(table));
+  const nouns: Record<string, string> = {
+    customers: 'customers',
+    branches: 'branches',
+    onboarding_applications: 'onboarding applications',
+    transactions: 'transactions',
+  };
+  const subjects = [...new Set(tables.map((table) => nouns[table] ?? table.replaceAll('_', ' ')))];
+  const measures = [...sql.matchAll(/\b(count|sum|avg|min|max)\s*\(/gi)].map((match) => {
+    const fn = match[1]?.toLowerCase();
+    if (fn === 'count') return 'a count';
+    if (fn === 'sum') return 'a total';
+    if (fn === 'avg') return 'an average';
+    if (fn === 'min') return 'a minimum';
+    return 'a maximum';
+  });
+  const grouping = sql.match(/\bgroup by\s+(.+?)(?:\border by\b|\blimit\b|$)/i)?.[1];
+  const dates = [...sql.matchAll(/'(\d{4}-\d{2}-\d{2})'/g)].map((match) => match[1]);
+  const bits = [
+    measures.length > 0 ? [...new Set(measures)].join(' and ') : 'the requested figures',
+    subjects.length > 0 ? `for ${subjects.join(' and ')}` : null,
+    grouping ? `grouped by ${grouping.replace(/[a-z_]+\./gi, '').replaceAll('_', ' ')}` : null,
+    dates.length > 0 ? `from ${dates[0]} to ${dates[dates.length - 1]}` : null,
+  ].filter(Boolean);
+  return `Interpreted as: ${bits.join(', ')}`;
+}
+
+function withoutUnverifiedNumbers(text: string, allowed: Set<string>): string {
+  const numbers = text.match(/\d+(?:\.\d+)?/g) ?? [];
+  const unverified = numbers.some((value) => {
+    if (/^20\d{2}$/.test(value)) return false;
+    return !allowed.has(value) && !allowed.has(String(Number(value)));
+  });
+  return unverified ? '' : text;
+}
+
+function sqlAnswerText(
+  rows: Array<Record<string, string | number | null>>,
+  declared: DeclaredOutput[] = [],
+): string {
   if (rows.length === 0) return 'No matching records were found.';
   if (rows.length === 1) {
     const entries = Object.entries(rows[0] ?? {});
     if (entries.length === 1) {
       const [key, value] = entries[0] ?? ['result', null];
       const label = humanLabel(String(key)).toLowerCase();
-      if (
-        typeof value === 'number' &&
-        /count|customers|transactions|applications/.test(String(key))
-      ) {
-        return `There are ${formatNumber(value)} ${label.replace(/ count$/, '')}.`;
+      if (typeof value === 'number' && resolveColumnUnit(String(key), declared) === 'count') {
+        const noun = label.replace(/ count$/, '');
+        const plural = value === 1 || noun.endsWith('s') ? noun : `${noun}s`;
+        return `There ${value === 1 ? 'is' : 'are'} ${formatNumber(value)} ${plural}.`;
       }
-      return `${humanLabel(String(key))} is ${formatSqlValue(String(key), value)}.`;
+      return `${readableSqlLabel(String(key))} is ${formatSqlValue(String(key), value, declared)}.`;
     }
     return entries
-      .map(([key, value]) => `${humanLabel(key)} is ${formatSqlValue(key, value)}`)
+      .map(([key, value]) => `${readableSqlLabel(key)} is ${formatSqlValue(key, value, declared)}`)
       .join('. ')
       .concat('.');
   }
-  const first = rows[0] ?? {};
-  const labelKey = Object.keys(first).find((key) => typeof first[key] === 'string');
-  const valueKey = Object.keys(first).find((key) => typeof first[key] === 'number');
-  if (labelKey && valueKey) {
-    const parts = rows.map(
-      (row) => `${String(row[labelKey])}: ${formatSqlValue(valueKey, row[valueKey] ?? null)}`,
-    );
-    return `${parts.join('. ')}.`;
-  }
-  return `The result lists ${rows.length} rows.`;
+  return rows
+    .map((row) =>
+      Object.entries(row)
+        .map(([key, value]) => `${humanLabel(key)}: ${formatSqlValue(key, value, declared)}`)
+        .join(', '),
+    )
+    .join('. ')
+    .concat('.');
 }
 
-function sqlTable(rows: Array<Record<string, string | number | null>>) {
+function sqlTable(
+  rows: Array<Record<string, string | number | null>>,
+  declared: DeclaredOutput[] = [],
+) {
   const columns = Object.keys(rows[0] ?? { result: null });
   return {
-    columns: columns.map((key) => ({
-      key,
-      label: humanLabel(key),
-      format: (columnTokens(key).some((token) => ['value', 'amount'].includes(token)) &&
-      !columnTokens(key).includes('count')
-        ? 'currency'
-        : isRatioColumn(key)
-          ? 'percent'
-          : typeof rows[0]?.[key] === 'number'
-            ? 'number'
-            : 'text') as 'currency' | 'percent' | 'number' | 'text',
-    })),
-    rows,
+    columns: columns.map((key) => {
+      const unit = resolveColumnUnit(key, declared);
+      const format =
+        unit === 'currency'
+          ? 'currency'
+          : unit === 'percent' || unit === 'ratio'
+            ? 'percent'
+            : typeof rows[0]?.[key] === 'number'
+              ? 'number'
+              : 'text';
+      return {
+        key,
+        label: humanLabel(key),
+        format: format as 'currency' | 'percent' | 'number' | 'text',
+      };
+    }),
+    rows: rows.map((row) => {
+      const next = { ...row };
+      for (const [key, value] of Object.entries(row)) {
+        const unit = resolveColumnUnit(key, declared);
+        if (typeof value === 'number' && unit === 'ratio') next[key] = value * 100;
+      }
+      return next;
+    }),
   };
 }
 
@@ -254,7 +367,9 @@ export async function answerQuestion(
     planned ??
     (await Promise.race([
       currentAnalyst().interpret(
-        effective,
+        analystName === 'stub-llm' || analystName === 'mock' || analystName === 'failing-llm'
+          ? effective
+          : plannerQuestion(effective),
         {
           knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
           knownCities: [...CITY_CATALOG],
@@ -277,6 +392,20 @@ export async function answerQuestion(
     ...(interpretation.provider ? { provider: interpretation.provider } : {}),
     ...(interpretation.providerLabel ? { providerLabel: interpretation.providerLabel } : {}),
   };
+
+  if (modelSaysNonEnglish(interpretation.language)) {
+    const answer = presentNonQuery({
+      question,
+      status: 'unsupported',
+      message: englishOnlyReply(),
+      suggestions: [...ENGLISH_ONLY_EXAMPLES],
+      confidence: 1,
+      ...providerFields,
+      interpretedAs: 'Interpreted as: the question needs to be asked in English',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
 
   if (interpretation.kind === 'clarify') {
     const answer = presentNonQuery({
@@ -304,7 +433,7 @@ export async function answerQuestion(
       /\bpercentage change\b|\bpercent change\b/.test(effective))
   ) {
     interpretation = await currentAnalyst().interpret(
-      `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,
+      `${analystName === 'stub-llm' ? effective : plannerQuestion(effective)}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure. Percentage change must be percent points: ((new - old) / old) * 100, and each numeric column must declare its unit.`,
       {
         knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
         knownCities: [...CITY_CATALOG],
@@ -379,11 +508,70 @@ export async function answerQuestion(
         }
       }
       if (interpretation.sql && !interpretation.spec) {
-        const table = sqlTable(rows);
+        const declared = [...(interpretation.outputs ?? [])];
+        const numericNames = Object.entries(rows[0] ?? {})
+          .filter(([, value]) => typeof value === 'number')
+          .map(([name]) => name);
+        if (
+          declared.length === 0 &&
+          numericNames.length === 1 &&
+          /\bhow many\b|\bcount\b|\bnumber of\b/i.test(effective)
+        ) {
+          declared.push({ name: numericNames[0] ?? 'result', unit: 'count' });
+        }
+        const ambiguousPercent = rows.some((row) =>
+          Object.entries(row).some(([name, value]) => {
+            const unit = resolveColumnUnit(name, declared);
+            return (
+              typeof value === 'number' &&
+              unit === 'percent' &&
+              Math.abs(value) > 0 &&
+              Math.abs(value) <= 1 &&
+              !declared.some((item) => item.name === name)
+            );
+          }),
+        );
+        const missingUnits = ambiguousPercent
+          ? numericNames
+          : numericColumnsNeedUnits(rows, declared);
+        const shapeStillWrong = shapeMismatch(
+          effective,
+          null,
+          rows,
+          expectedResultShape(effective, null, rows, interpretation.resultShape),
+        );
+        if (missingUnits.length > 0 || shapeStillWrong) {
+          const answer = presentNonQuery({
+            question,
+            status: 'unsupported',
+            message:
+              missingUnits.length > 0
+                ? `I could not tell the units for ${missingUnits.join(', ')}, so I am not showing a number.`
+                : (shapeStillWrong ?? 'The result did not answer the question.'),
+            suggestions: interpretation.suggestions,
+            confidence: 0,
+            ...providerFields,
+            interpretedAs: interpretLine({
+              blocked:
+                missingUnits.length > 0 ? 'units were unclear' : 'result shape did not match',
+              notes: graceful.notes,
+            }),
+          });
+          cache.set(key, answer);
+          return { answer, cached: false };
+        }
+        const difference = comparisonDifference(effective, rows);
+        const table = sqlTable(rows, declared);
+        const differenceText = difference
+          ? ` The difference between ${difference.leftLabel} and ${difference.rightLabel} is ${formatNumber(difference.difference)}.`
+          : '';
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
-          answerText: withNotes(sqlAnswerText(rows), graceful.notes),
+          answerText: withNotes(
+            `${sqlAnswerText(rows, declared)}${differenceText}`,
+            graceful.notes,
+          ),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
           table,
@@ -394,7 +582,7 @@ export async function answerQuestion(
             rowCount: rows.length,
             filters: [],
             confidence: interpretation.confidence,
-            interpretation: interpretation.rationale,
+            interpretation: sqlInterpretation(interpretation.sql).replace(/^Interpreted as: /, ''),
             sqlPreview: interpretation.sql,
           },
           suggestions: humanizeFollowUps(
@@ -406,8 +594,8 @@ export async function answerQuestion(
               filters: [],
             },
             interpretation.suggestions,
-          ),
-          interpretedAs: `Interpreted as: ${sanitizePlannerText(interpretation.rationale, 'a read-only query from the conversation')}`,
+          ).filter((item) => withoutUnverifiedNumbers(item, new Set()) !== '' || !/\d/.test(item)),
+          interpretedAs: sqlInterpretation(interpretation.sql),
           spec: null,
           ...(previousContext(history) ? { context: previousContext(history)! } : {}),
           resultRows: rows.slice(0, 10),
@@ -445,7 +633,7 @@ export async function answerQuestion(
     const missingEntities = namedEntitiesMissing(effective, interpretation.spec);
     if (missingEntities.length > 0 && analystName !== 'mock' && analystName !== 'stub-llm') {
       interpretation = await currentAnalyst().interpret(
-        `${effective}\nThe previous plan omitted these named entities: ${missingEntities.join(', ')}. Return the complete resolved query, including every entity named in the current message unless the message removes it.`,
+        `${analystName === 'stub-llm' ? effective : plannerQuestion(effective)}\nThe previous plan omitted these named entities: ${missingEntities.join(', ')}. Return the complete resolved query, including every entity named in the current message unless the message removes it.`,
         {
           knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
           knownCities: [...CITY_CATALOG],
@@ -467,7 +655,6 @@ export async function answerQuestion(
         ...providerFields,
         interpretedAs: 'Interpreted as: contradictory filters, so the matching count is 0',
       });
-      answer.status = 'answered';
       answer.spec = interpretation.spec;
       answer.context = contextFromSpec(interpretation.spec);
       answer.table = { columns: [], rows: [] };
@@ -475,7 +662,43 @@ export async function answerQuestion(
       cache.set(key, answer);
       return { answer, cached: false };
     }
+    if (
+      interpretation.spec.shareOf &&
+      !userAskedForShare(`${history.at(-1)?.question ?? ''} ${effective}`) &&
+      interpretation.shareRequested !== true
+    ) {
+      const { shareOf: _shareOf, ...withoutShare } = interpretation.spec;
+      interpretation = { ...interpretation, spec: withoutShare };
+    }
+    if (
+      interpretation.spec?.shareOf &&
+      interpretation.spec.measures.some((measure) => !isAdditiveMeasure(measure))
+    ) {
+      const { shareOf: _shareOf, ...withoutShare } = interpretation.spec;
+      interpretation = { ...interpretation, spec: withoutShare };
+    }
+    if (!interpretation.spec) {
+      throw new QuerySecurityError('The plan did not include a query specification.');
+    }
     let executed = await executeSpec(interpretation.spec);
+    const typedShapeProblem = shapeMismatch(
+      effective,
+      executed.executable,
+      executed.rows,
+      interpretation.resultShape,
+    );
+    if (
+      typedShapeProblem &&
+      executed.executable.dimensions.length > 0 &&
+      inferResultShape(effective, executed.executable) === 'scalar'
+    ) {
+      const scalarSpec = { ...executed.executable, dimensions: [] };
+      const repaired = await executeSpec(scalarSpec);
+      if (!shapeMismatch(effective, repaired.executable, repaired.rows, 'scalar')) {
+        interpretation = { ...interpretation, spec: scalarSpec };
+        executed = repaired;
+      }
+    }
     const prior = history.at(-1)?.question ?? '';
     let mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
     if (mismatch) {
@@ -503,11 +726,14 @@ export async function answerQuestion(
       } else if (repaired?.sql) {
         const repairedRows = executeReadOnlySql(repaired.sql);
         interpretation = { ...interpretation, sql: repaired.sql, spec: null };
-        const table = sqlTable(repairedRows);
+        const table = sqlTable(repairedRows, interpretation.outputs ?? []);
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
-          answerText: withNotes(sqlAnswerText(repairedRows), graceful.notes),
+          answerText: withNotes(
+            sqlAnswerText(repairedRows, interpretation.outputs ?? []),
+            graceful.notes,
+          ),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
           table,
@@ -518,11 +744,11 @@ export async function answerQuestion(
             rowCount: repairedRows.length,
             filters: [],
             confidence: interpretation.confidence,
-            interpretation: interpretation.rationale,
+            interpretation: sqlInterpretation(repaired.sql ?? '').replace(/^Interpreted as: /, ''),
             sqlPreview: repaired.sql,
           },
           suggestions: [],
-          interpretedAs: `Interpreted as: ${sanitizePlannerText(repaired.rationale, 'a corrected read-only query')}`,
+          interpretedAs: sqlInterpretation(repaired.sql ?? ''),
           spec: null,
           resultRows: repairedRows.slice(0, 10),
           ...(previousContext(history) ? { context: previousContext(history)! } : {}),
@@ -569,12 +795,24 @@ export async function answerQuestion(
       ...providerFields,
     });
     answer.answerText = withNotes(answer.answerText, graceful.notes);
+    answer.interpretedAs = plainInterpretation(executable);
+    answer.explanation.interpretation = plainInterpretation(executable).replace(
+      /^Interpreted as: /,
+      '',
+    );
+    if (answer.assumptions) {
+      answer.assumptions = answer.assumptions.filter(
+        (item) => withoutUnverifiedNumbers(item, new Set()) !== '' || !/\b\d+\.\d+\b/.test(item),
+      );
+    }
 
     const regionFilter = executable.filters.find((filter) => filter.field === 'region');
     if (regionFilter && executable.dimensions.length === 0 && executable.intent !== 'list') {
+      const { limit: _limit, orderBy: _orderBy, ...breakdownBase } = executable;
       const breakdown = executeCompiledQuery(
-        compileQuery({ ...executable, dimensions: ['branch'], shareOf: undefined }),
+        compileQuery({ ...breakdownBase, dimensions: ['branch'], shareOf: undefined }),
       );
+      const branchCount = new Set(breakdown.map((row) => String(row.branch ?? ''))).size;
       const measure = executable.measures[0] ?? '';
       const parts = breakdown.map((row) => {
         const raw = Number(row[measure] ?? 0);
@@ -584,8 +822,11 @@ export async function answerQuestion(
             : formatNumber(raw);
         return `${String(row.branch)}: ${formatted}`;
       });
-      if (parts.length > 0)
+      if (branchCount === 1) {
+        answer.answerText = `${answer.answerText} Only one branch matched. By branch: ${parts[0]}.`;
+      } else if (branchCount > 1) {
         answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
+      }
     }
 
     if (
@@ -639,43 +880,56 @@ export async function answerQuestion(
       answer.answerText = `There were ${formatted} in total. ${answer.answerText}`;
     }
 
-    if (executable.shareOf) {
+    const difference = comparisonDifference(effective, executed.rows);
+    if (difference && !/\bdifference\b/i.test(answer.answerText)) {
+      const unit = unitFromMeasure(executable.measures[0] ?? '');
+      const formatted =
+        unit === 'currency'
+          ? formatCurrency(difference.difference)
+          : formatNumber(difference.difference);
+      answer.answerText = `${answer.answerText} The difference between ${difference.leftLabel} and ${difference.rightLabel} is ${formatted}.`;
+    }
+
+    if (executable.shareOf && userAskedForShare(effective)) {
       const measure = executable.measures[0] ?? '';
-      const groupDims = executable.dimensions;
-      const shareRows = executeCompiledQuery(
-        compileQuery({
-          dataset: executable.dataset,
-          dimensions: groupDims,
-          measures: executable.measures,
-          filters: executable.shareOf.filters,
-          ...(executable.dateField ? { dateField: executable.dateField } : {}),
-        }),
-      );
+      const matchKeys = shareMatchKeys(executable);
+      const denominator = shareDenominatorSpec(executable);
+      const shareRows = executeCompiledQuery(compileQuery(denominator));
+      const denominatorMeasure = denominator.measures[0] ?? measure;
       const shareParts = executed.rows.map((row) => {
         const part = Number(row[measure] ?? 0);
         const match = shareRows.find((candidate) =>
-          groupDims.every(
-            (dimension) => String(candidate[dimension] ?? '') === String(row[dimension] ?? ''),
-          ),
+          matchKeys.every((key) => String(candidate[key] ?? '') === String(row[key] ?? '')),
         );
         const whole = Number(
-          match?.[measure] ?? (groupDims.length === 0 ? shareRows[0]?.[measure] : 0) ?? 0,
+          match?.[denominatorMeasure] ??
+            (executable.dimensions.length === 0 ? shareRows[0]?.[denominatorMeasure] : 0) ??
+            0,
         );
         const percent = whole > 0 ? (part / whole) * 100 : 0;
-        const label = groupDims
-          .map((dimension) => String(row[dimension] ?? ''))
+        const label = matchKeys
+          .map((key) => String(row[key] ?? ''))
           .filter(Boolean)
           .join(' ');
         return { label, part, whole, percent };
       });
-      const spoken = shareParts
-        .filter((item) => item.whole > 0)
-        .map((item) =>
-          item.label
-            ? `${item.label}: ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%)`
-            : `That is ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%).`,
-        );
-      if (spoken.length > 0) answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;
+      const invalid = shareParts.some((item) => item.whole > 0 && item.part > item.whole + 1e-6);
+      if (invalid) {
+        answer.answerText = `${answer.answerText} I did not show a share because the numerator was larger than its denominator.`;
+      } else {
+        const formatShare = (value: number) =>
+          unitFromMeasure(measure) === 'currency' ? formatCurrency(value) : formatNumber(value);
+        const population = describeSharePopulation(executable);
+        const spoken = shareParts
+          .filter((item) => item.whole > 0)
+          .map(
+            (item) =>
+              `${formatShare(item.part)} of ${formatShare(item.whole)} ${population} (${item.percent.toFixed(2)}%).`,
+          );
+        if (spoken.length > 0) {
+          answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;
+        }
+      }
     }
 
     answer.spec = executable;
@@ -698,7 +952,21 @@ export async function answerQuestion(
         cached: false,
       };
     }
-    throw error;
+    logger.warn('query_failed', {
+      question,
+      error: error instanceof Error ? error.message : 'unknown',
+    });
+    return {
+      answer: presentNonQuery({
+        question,
+        status: 'unsupported',
+        message: 'I could not run that analysis safely. Please rephrase the question.',
+        suggestions: interpretation.suggestions,
+        confidence: interpretation.confidence,
+        interpretedAs: interpretLine({ blocked: 'query failed', notes: graceful.notes }),
+      }),
+      cached: false,
+    };
   }
 }
 

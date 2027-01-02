@@ -19,6 +19,13 @@ export interface Interpretation {
   followUps?: string[];
   sql?: string;
   removed?: string[];
+  language?: string;
+  resultShape?: 'scalar' | 'ranking' | 'grouped' | 'comparison' | 'list';
+  outputs?: Array<{
+    name: string;
+    unit: 'count' | 'currency' | 'percent' | 'ratio' | 'days' | 'text';
+  }>;
+  shareRequested?: boolean;
   provider?: AiProviderId;
   providerLabel?: string;
 }

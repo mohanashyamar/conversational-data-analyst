@@ -16,6 +16,7 @@ import {
   buildSelfCheckPrompt,
 } from './prompts.js';
 import { validateReadOnlySql } from '../query/safeSql.js';
+import { parseDeclaredOutputs } from '../presentation/units.js';
 import { closestSuggestions } from './suggestions.js';
 import {
   AnalystProviderError,
@@ -172,6 +173,7 @@ function coerceSpec(input: unknown): unknown {
   else if (!Array.isArray(record.filters)) {
     throw new QuerySecurityError('Model output included malformed filters.');
   }
+  if (record.dateField === null || record.dateField === '') delete record.dateField;
   if (record.orderBy === null) delete record.orderBy;
   if (record.limit === null) delete record.limit;
   if (record.offset === null) delete record.offset;
@@ -341,9 +343,10 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     .trim();
   if (text === '') return fallback;
   if (
-    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|the user's input|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,
     ) ||
+    /\bthe user's input is incomplete\b/i.test(text) ||
     /\bspec vocabulary\b|\btyped spec\b|\bin the schema\b/i.test(text) ||
     /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
   ) {
@@ -432,7 +435,7 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         spec: null,
         rationale: sanitizePlannerText(
           record.rationale,
-          'The question was ambiguous, but the model did not return enough concrete alternatives.',
+          'That question is incomplete. Please name the measure, place, or period you want.',
         ),
         suggestions: fallbackSuggestions,
       };
@@ -494,10 +497,7 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         ? record
         : null;
 
-  const rationaleSource =
-    typeof record.answer === 'string' && record.answer.trim() !== ''
-      ? record.answer
-      : record.rationale;
+  const rationaleSource = record.rationale;
 
   const sqlText = typeof record.sql === 'string' ? record.sql.trim() : '';
   if (sqlText && (specSource === null || specSource === undefined)) {
@@ -563,11 +563,51 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       (item): item is string => typeof item === 'string',
     );
   }
+  if (typeof record.language === 'string') interpretation.language = record.language;
+  if (
+    record.resultShape === 'scalar' ||
+    record.resultShape === 'ranking' ||
+    record.resultShape === 'grouped' ||
+    record.resultShape === 'comparison' ||
+    record.resultShape === 'list'
+  ) {
+    interpretation.resultShape = record.resultShape;
+  }
+  const outputs = parseDeclaredOutputs(record.outputs);
+  if (outputs.length > 0) interpretation.outputs = outputs;
+  if (typeof record.shareRequested === 'boolean')
+    interpretation.shareRequested = record.shareRequested;
+  return interpretation;
+}
+
+function attachPlanMetadata(interpretation: Interpretation, raw: string): Interpretation {
+  try {
+    const payload = extractJsonObject(raw);
+    if (typeof payload !== 'object' || payload === null) return interpretation;
+    const record = payload as Record<string, unknown>;
+    if (typeof record.language === 'string') interpretation.language = record.language;
+    if (
+      record.resultShape === 'scalar' ||
+      record.resultShape === 'ranking' ||
+      record.resultShape === 'grouped' ||
+      record.resultShape === 'comparison' ||
+      record.resultShape === 'list'
+    ) {
+      interpretation.resultShape = record.resultShape;
+    }
+    const outputs = parseDeclaredOutputs(record.outputs);
+    if (outputs.length > 0) interpretation.outputs = outputs;
+    if (typeof record.shareRequested === 'boolean') {
+      interpretation.shareRequested = record.shareRequested;
+    }
+  } catch {
+    return interpretation;
+  }
   return interpretation;
 }
 
 export function parseModelOutput(raw: string, question = ''): Interpretation {
-  return parseModelInterpretation(extractJsonObject(raw), question);
+  return attachPlanMetadata(parseModelInterpretation(extractJsonObject(raw), question), raw);
 }
 
 export class LlmAnalyst implements Analyst {
@@ -682,7 +722,7 @@ export class LlmAnalyst implements Analyst {
         }
         return {
           ...fallback,
-          rationale: `${fallback.rationale} The live model was unavailable or returned an unusable plan, so the mock interpreter answered instead.`,
+          rationale: fallback.rationale,
         };
       }
       if (error instanceof ModelOutputError || error instanceof AnalystProviderError) throw error;

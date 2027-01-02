@@ -6,9 +6,22 @@ export const ENGLISH_ONLY_EXAMPLES = [
   'What is the total debit transaction value in 2026?',
 ];
 
+function hasNonLatinLetter(question: string): boolean {
+  for (const char of question) {
+    if (/\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char)) return true;
+  }
+  return false;
+}
+
 export function isClearlyNonEnglish(question: string): boolean {
-  if (/[\u0B80-\u0BFF]/.test(question) || /[\u0900-\u097F]/.test(question)) return true;
+  if (hasNonLatinLetter(question)) return true;
   return NON_ENGLISH_TOKENS.test(question);
+}
+
+export function modelSaysNonEnglish(language: unknown): boolean {
+  if (typeof language !== 'string' || language.trim() === '') return false;
+  const normalized = language.trim().toLowerCase();
+  return normalized !== 'en' && normalized !== 'english' && normalized !== 'en-in';
 }
 
 export function englishOnlyReply(): string {

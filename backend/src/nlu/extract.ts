@@ -304,6 +304,47 @@ function extractTimeGrain(text: string): TimeGrain | null {
   return null;
 }
 
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: left.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= right.length; row += 1) {
+    let diagonal = previous[0] ?? 0;
+    previous[0] = row;
+    for (let column = 1; column <= left.length; column += 1) {
+      const current = previous[column] ?? 0;
+      const substitution = left[column - 1] === right[row - 1] ? 0 : 1;
+      previous[column] = Math.min(
+        (previous[column] ?? 0) + 1,
+        (previous[column - 1] ?? 0) + 1,
+        diagonal + substitution,
+      );
+      diagonal = current;
+    }
+  }
+  return previous[left.length] ?? right.length;
+}
+
+function fuzzyCity(text: string, city: string): boolean {
+  const aliases = [city.toLowerCase()];
+  if (city === 'Bengaluru') aliases.push('bangalore');
+  const tokens = text.split(/\s+/);
+  return tokens.some((token) => {
+    if (token.length < 4) return false;
+    const distances = CITY_CATALOG.map((candidate) => {
+      const names =
+        candidate === 'Bengaluru' ? ['bengaluru', 'bangalore'] : [candidate.toLowerCase()];
+      return Math.min(...names.map((name) => editDistance(token, name)));
+    });
+    const best = Math.min(...distances);
+    const ties = distances.filter((distance) => distance === best).length;
+    return (
+      best > 0 &&
+      best <= 2 &&
+      ties === 1 &&
+      aliases.some((alias) => editDistance(token, alias) === best)
+    );
+  });
+}
+
 export function extractEntities(question: string): ExtractedEntities {
   const text = expandSynonyms(normalizeQuestion(question));
   const segments = new Set<CustomerSegment>();
@@ -320,7 +361,13 @@ export function extractEntities(question: string): ExtractedEntities {
 
   const branches: string[] = [];
   for (const branch of BRANCH_CATALOG) {
-    if (branch.aliases.some((alias) => hasToken(alias))) {
+    const phrase = text.match(/\b([a-z]+(?:\s+[a-z]+){1,3})\s+(?:branch|office)\b/)?.[1];
+    const aliasHit = branch.aliases.some((alias) => hasToken(alias));
+    const wholeName = hasToken(branch.name.toLowerCase());
+    if (phrase && !wholeName && !branch.aliases.some((alias) => alias === phrase)) {
+      continue;
+    }
+    if (aliasHit || wholeName) {
       branches.push(branch.name);
     }
   }
@@ -331,7 +378,8 @@ export function extractEntities(question: string): ExtractedEntities {
       (city === 'Bengaluru' && hasToken('bangalore')) ||
       (city === 'Mumbai' && hasToken('bombay')) ||
       (city === 'Chennai' && hasToken('madras')) ||
-      (city === 'Kolkata' && hasToken('calcutta')),
+      (city === 'Kolkata' && hasToken('calcutta')) ||
+      fuzzyCity(text, city),
   );
 
   const statuses: string[] = [];

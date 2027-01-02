@@ -184,7 +184,7 @@ export function correctTypos(text: string): string {
       if (token.length < 5 || TYPO_VOCABULARY.includes(token) || /^\d+$/.test(token)) {
         return token;
       }
-      const maxDistance = token.length >= 7 ? 2 : 1;
+      const maxDistance = 2;
       if (
         /^(january|february|march|april|may|june|july|august|september|october|november|december|sunday|monday|tuesday|wednesday|thursday|friday|saturday|active|dormant|closed|pending|approved|rejected|retail|corporate|count|value|amount|average|total)$/.test(
           token,
@@ -206,7 +206,20 @@ export function correctTypos(text: string): string {
           ties += 1;
         }
       }
-      return best && bestDistance <= maxDistance && ties === 1 ? best : token;
+      const cityNames = new Set([
+        'mumbai',
+        'delhi',
+        'bengaluru',
+        'bangalore',
+        'hyderabad',
+        'chennai',
+        'pune',
+        'kolkata',
+        'ahmedabad',
+        'jaipur',
+      ]);
+      const allowed = best && cityNames.has(best) ? 2 : token.length >= 7 ? 2 : 1;
+      return best && bestDistance <= allowed && ties === 1 ? best : token;
     })
     .join(' ');
 }
@@ -240,6 +253,7 @@ export function expandSynonyms(text: string): string {
     .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
     .replace(/\bportfolio\b/g, 'customers')
     .replace(/\bhydrabad\b/g, 'hyderabad')
+    .replace(/\bbanglore\b/g, 'bangalore')
     .replace(/\bbrach\b/g, 'branch')
     .replace(/\btransaktons?\b/g, 'transactions')
     .replace(/\bavrage\b/g, 'average')

@@ -85,8 +85,20 @@ const OP_LABEL: Record<string, string> = {
 };
 
 export function plainFilter(filter: { field: string; op: string; value: unknown }): string {
-  const value = Array.isArray(filter.value) ? filter.value.join(' and ') : String(filter.value);
+  const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
+  const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
   return `${FIELD_LABEL[filter.field] ?? filter.field} ${OP_LABEL[filter.op] ?? filter.op} ${value}`;
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function readableFilterValue(field: string, value: unknown): string {
+  if (field === 'weekday') {
+    const index = Number(value);
+    if (Number.isInteger(index) && index >= 0 && index <= 6)
+      return WEEKDAYS[index] ?? String(value);
+  }
+  return String(value);
 }
 
 export function describeSharePopulation(spec: QuerySpec): string {
@@ -97,5 +109,13 @@ export function describeSharePopulation(spec: QuerySpec): string {
     if (spec.dataset === 'transactions') return 'all transactions in the dataset';
     return 'all matching records in the dataset';
   }
-  return filters.map((filter) => plainFilter(filter)).join(', ');
+  return filters
+    .map((filter) => {
+      const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
+      const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
+      if (filter.field === 'branch') return `customers at ${value}`;
+      if (filter.field === 'city') return `records in ${value}`;
+      return plainFilter(filter);
+    })
+    .join(', ');
 }

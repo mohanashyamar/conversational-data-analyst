@@ -209,8 +209,66 @@ describe('root-cause regressions', () => {
       filters: [{ field: 'city', op: 'eq', value: 'Pune' }],
       shareOf: { filters: [{ field: 'city', op: 'eq', value: 'Pune' }] },
     });
-    expect(text).toBe('city is Pune');
+    expect(text).toBe('records in Pune');
     expect(text).not.toMatch(/\beq\b/);
+  });
+
+  it('does not publish precomputed model numbers in the interpretation', async () => {
+    const { parseModelOutput } = await import('../src/nlu/llmAnalyst.js');
+    const parsed = parseModelOutput(
+      JSON.stringify({
+        kind: 'query',
+        answer: 'There were 0 customers and the ratio was 0.0.',
+        rationale: 'Count customers and compare the requested share.',
+        spec: {
+          dataset: 'customers',
+          dimensions: [],
+          measures: ['customer_count'],
+          filters: [{ field: 'city', op: 'eq', value: 'Pune' }],
+        },
+      }),
+    );
+    expect(parsed.rationale).not.toMatch(/\b0 customers\b/);
+    const data = await ask('How many customers are there in Pune?');
+    expect(data.interpretedAs).not.toMatch(/\b0 customers\b|\b0\.0\b/);
+    expect(data.interpretedAs).toMatch(/Pune/);
+  });
+
+  it('lets a follow-up replace one status with another', async () => {
+    const first = await request(app)
+      .post('/api/ask')
+      .send({ question: 'How many closed customers are there?', history: [] });
+    expect(first.status).toBe(200);
+    const follow = await request(app)
+      .post('/api/ask')
+      .send({
+        question:
+          'Change the customer status from closed to active, keep the other filters, and count them.',
+        history: [
+          {
+            question: 'How many closed customers are there?',
+            answerText: first.body.data.answerText,
+            spec: first.body.data.spec,
+            context: first.body.data.context,
+          },
+        ],
+      });
+    expect(follow.status).toBe(200);
+    expect(follow.body.data.answerText).not.toMatch(/cannot be both active and closed/i);
+    expect(follow.body.data.status).toBe('answered');
+    expect(follow.body.data.table.rows[0].customer_count).toBe(1316);
+  });
+
+  it('still explains a true contradictory plan', async () => {
+    const data = await ask('List customers who are Retail but not Retail and who joined in 2026.');
+    expect(data.answerText).toMatch(/contradict|both conditions|0/i);
+  });
+
+  it('explains that satisfaction data is unavailable', async () => {
+    const data = await ask('What is the average customer satisfaction in Mumbai?');
+    expect(data.status).not.toBe('answered');
+    expect(data.answerText).toMatch(/satisfaction/i);
+    expect(data.suggestions.length).toBeGreaterThan(0);
   });
 
   it('still answers English questions with Indian names and lakh', async () => {

@@ -343,9 +343,10 @@ export function sanitizePlannerText(value: unknown, fallback: string): string {
     .trim();
   if (text === '') return fallback;
   if (
-    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|the user's input|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
       text,
     ) ||
+    /\bthe user's input is incomplete\b/i.test(text) ||
     /\bspec vocabulary\b|\btyped spec\b|\bin the schema\b/i.test(text) ||
     /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
   ) {
@@ -434,7 +435,7 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         spec: null,
         rationale: sanitizePlannerText(
           record.rationale,
-          'The question was ambiguous, but the model did not return enough concrete alternatives.',
+          'That question is incomplete. Please name the measure, place, or period you want.',
         ),
         suggestions: fallbackSuggestions,
       };
@@ -496,10 +497,7 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         ? record
         : null;
 
-  const rationaleSource =
-    typeof record.answer === 'string' && record.answer.trim() !== ''
-      ? record.answer
-      : record.rationale;
+  const rationaleSource = record.rationale;
 
   const sqlText = typeof record.sql === 'string' ? record.sql.trim() : '';
   if (sqlText && (specSource === null || specSource === undefined)) {
@@ -724,7 +722,7 @@ export class LlmAnalyst implements Analyst {
         }
         return {
           ...fallback,
-          rationale: `${fallback.rationale} The live model was unavailable or returned an unusable plan, so the mock interpreter answered instead.`,
+          rationale: fallback.rationale,
         };
       }
       if (error instanceof ModelOutputError || error instanceof AnalystProviderError) throw error;

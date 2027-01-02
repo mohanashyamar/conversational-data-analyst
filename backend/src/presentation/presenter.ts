@@ -23,7 +23,7 @@ import {
   formatPercent,
   formatPeriod,
 } from './format.js';
-import { plainFilter } from '../nlu/shareIntent.js';
+import { plainFilter, readableFilterValue } from '../nlu/shareIntent.js';
 
 const MEASURE_LABEL: Record<MeasureId, string> = {
   application_count: 'Applications',
@@ -150,15 +150,16 @@ function naturalMetric(measure: MeasureId, value: string | number | null): strin
   return `${MEASURE_LABEL[measure]} is ${formatted}`;
 }
 
-function plainInterpretation(spec: QuerySpec): string {
+export function plainInterpretation(spec: QuerySpec): string {
   const measure = spec.measures[0] ? MEASURE_LABEL[spec.measures[0]].toLowerCase() : 'records';
   const filters = spec.filters
     .filter((filter) => filter.field !== 'date')
     .map((filter) => {
-      const value = Array.isArray(filter.value) ? filter.value.join(' and ') : String(filter.value);
+      const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
+      const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
       if (filter.field === 'txn_type') return `${value} transactions`;
       if (filter.field === 'channel') return `${value} channel`;
-      return `${value}`;
+      return value;
     });
   const dateFrom = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
   const dateTo = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
@@ -535,7 +536,13 @@ function buildAnswerText(
       .filter(Boolean)
       .join(' · ');
     const rankWord = direction === 'asc' ? 'lowest' : 'highest';
-    return `${label} has the ${rankWord} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+    const measureText =
+      measure === 'customer_count'
+        ? direction === 'asc'
+          ? 'fewest customers'
+          : 'most customers'
+        : `${rankWord} ${MEASURE_LABEL[measure].toLowerCase()}`;
+    return `${label} has the ${measureText} at ${formatValue(
       leader[measure] ?? null,
       MEASURE_FORMAT[measure],
     )}. ${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} included.`;

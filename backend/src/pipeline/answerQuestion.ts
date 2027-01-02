@@ -46,7 +46,7 @@ import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
 import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
 import type { Interpretation } from '../nlu/types.js';
-import { presentAnswer, presentNonQuery } from '../presentation/presenter.js';
+import { plainInterpretation, presentAnswer, presentNonQuery } from '../presentation/presenter.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
@@ -142,7 +142,7 @@ function formatSqlValue(
     const points = toPercentPoints(value, unit);
     return points === null ? formatNumber(value) : `${points.toFixed(2)}%`;
   }
-  if (unit === 'days') return `${formatNumber(value)} days`;
+  if (unit === 'days') return `${formatNumber(value)} ${value === 1 ? 'day' : 'days'}`;
   if (unit === 'count') return formatNumber(value);
   const tokens = columnTokens(key);
   if (
@@ -153,6 +153,35 @@ function formatSqlValue(
   }
   if (isRatioColumn(key)) return `${value.toFixed(2)}%`;
   return formatNumber(value);
+}
+
+function readableSqlLabel(key: string): string {
+  const tokens = columnTokens(key);
+  if (tokens.includes('pct') || tokens.includes('percent') || tokens.includes('percentage')) {
+    if (tokens.includes('change')) return 'The percentage change';
+    return 'The percentage';
+  }
+  if (tokens.includes('days') || tokens.includes('day')) return 'The duration';
+  return humanLabel(key);
+}
+
+function sqlInterpretation(sql: string): string {
+  const tables = [...sql.matchAll(/\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi)].map(
+    (match) => match[1]?.replaceAll('_', ' ') ?? '',
+  );
+  const unique = [...new Set(tables.filter(Boolean))];
+  return unique.length > 0
+    ? `Interpreted as: a read-only query on ${unique.join(' and ')}`
+    : 'Interpreted as: a read-only query';
+}
+
+function withoutUnverifiedNumbers(text: string, allowed: Set<string>): string {
+  const numbers = text.match(/\d+(?:\.\d+)?/g) ?? [];
+  const unverified = numbers.some((value) => {
+    if (/^20\d{2}$/.test(value)) return false;
+    return !allowed.has(value) && !allowed.has(String(Number(value)));
+  });
+  return unverified ? '' : text;
 }
 
 function sqlAnswerText(
@@ -167,12 +196,13 @@ function sqlAnswerText(
       const label = humanLabel(String(key)).toLowerCase();
       if (typeof value === 'number' && resolveColumnUnit(String(key), declared) === 'count') {
         const noun = label.replace(/ count$/, '');
-        return `There ${value === 1 ? 'is' : 'are'} ${formatNumber(value)} ${noun}.`;
+        const plural = value === 1 || noun.endsWith('s') ? noun : `${noun}s`;
+        return `There ${value === 1 ? 'is' : 'are'} ${formatNumber(value)} ${plural}.`;
       }
-      return `${humanLabel(String(key))} is ${formatSqlValue(String(key), value, declared)}.`;
+      return `${readableSqlLabel(String(key))} is ${formatSqlValue(String(key), value, declared)}.`;
     }
     return entries
-      .map(([key, value]) => `${humanLabel(key)} is ${formatSqlValue(key, value, declared)}`)
+      .map(([key, value]) => `${readableSqlLabel(key)} is ${formatSqlValue(key, value, declared)}`)
       .join('. ')
       .concat('.');
   }
@@ -541,7 +571,7 @@ export async function answerQuestion(
             rowCount: rows.length,
             filters: [],
             confidence: interpretation.confidence,
-            interpretation: interpretation.rationale,
+            interpretation: sqlInterpretation(interpretation.sql).replace(/^Interpreted as: /, ''),
             sqlPreview: interpretation.sql,
           },
           suggestions: humanizeFollowUps(
@@ -553,8 +583,8 @@ export async function answerQuestion(
               filters: [],
             },
             interpretation.suggestions,
-          ),
-          interpretedAs: `Interpreted as: ${sanitizePlannerText(interpretation.rationale, 'a read-only query from the conversation')}`,
+          ).filter((item) => withoutUnverifiedNumbers(item, new Set()) !== '' || !/\d/.test(item)),
+          interpretedAs: sqlInterpretation(interpretation.sql),
           spec: null,
           ...(previousContext(history) ? { context: previousContext(history)! } : {}),
           resultRows: rows.slice(0, 10),
@@ -614,7 +644,6 @@ export async function answerQuestion(
         ...providerFields,
         interpretedAs: 'Interpreted as: contradictory filters, so the matching count is 0',
       });
-      answer.status = 'answered';
       answer.spec = interpretation.spec;
       answer.context = contextFromSpec(interpretation.spec);
       answer.table = { columns: [], rows: [] };
@@ -704,11 +733,11 @@ export async function answerQuestion(
             rowCount: repairedRows.length,
             filters: [],
             confidence: interpretation.confidence,
-            interpretation: interpretation.rationale,
+            interpretation: sqlInterpretation(repaired.sql ?? '').replace(/^Interpreted as: /, ''),
             sqlPreview: repaired.sql,
           },
           suggestions: [],
-          interpretedAs: `Interpreted as: ${sanitizePlannerText(repaired.rationale, 'a corrected read-only query')}`,
+          interpretedAs: sqlInterpretation(repaired.sql ?? ''),
           spec: null,
           resultRows: repairedRows.slice(0, 10),
           ...(previousContext(history) ? { context: previousContext(history)! } : {}),
@@ -755,6 +784,16 @@ export async function answerQuestion(
       ...providerFields,
     });
     answer.answerText = withNotes(answer.answerText, graceful.notes);
+    answer.interpretedAs = plainInterpretation(executable);
+    answer.explanation.interpretation = plainInterpretation(executable).replace(
+      /^Interpreted as: /,
+      '',
+    );
+    if (answer.assumptions) {
+      answer.assumptions = answer.assumptions.filter(
+        (item) => withoutUnverifiedNumbers(item, new Set()) !== '' || !/\b\d+\.\d+\b/.test(item),
+      );
+    }
 
     const regionFilter = executable.filters.find((filter) => filter.field === 'region');
     if (regionFilter && executable.dimensions.length === 0 && executable.intent !== 'list') {
@@ -869,15 +908,15 @@ export async function answerQuestion(
       } else {
         const formatShare = (value: number) =>
           unitFromMeasure(measure) === 'currency' ? formatCurrency(value) : formatNumber(value);
+        const population = describeSharePopulation(executable);
         const spoken = shareParts
           .filter((item) => item.whole > 0)
-          .map((item) =>
-            item.label
-              ? `${item.label}: ${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%)`
-              : `That is ${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%).`,
+          .map(
+            (item) =>
+              `${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%) are among ${population}.`,
           );
         if (spoken.length > 0) {
-          answer.answerText = `${answer.answerText} Share of ${describeSharePopulation(executable)}: ${spoken.join(' ')}`;
+          answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;
         }
       }
     }

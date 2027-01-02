@@ -420,8 +420,9 @@ export function handleGracefully(
       ? 'credit score'
       : /\bloan balance\b/.test(text)
         ? 'loan balance'
-        : /\b(salary|income|age|gender)\b/.test(text)
-          ? (text.match(/\b(salary|income|age|gender)\b/)?.[1] ?? 'that field')
+        : /\b(salary|income|age|gender|satisfaction|rating|feedback)\b/.test(text)
+          ? (text.match(/\b(salary|income|age|gender|satisfaction|rating|feedback)\b/)?.[1] ??
+            'that field')
           : null;
   if (unavailable) {
     return {
@@ -563,34 +564,6 @@ export function handleGracefully(
           'How many applications are still pending in Delhi?',
           'How many customers are active in Delhi?',
         ],
-        interpretedAs: interpretLine({ blocked: 'contradictory status filters' }),
-      },
-    };
-  }
-
-  const approvedAndRejected =
-    /\bapproved\b/.test(text) &&
-    /\brejected\b/.test(text) &&
-    /\band\b/.test(text) &&
-    !/\brate\b|\bversus\b|\bvs\b|\bor\b/.test(text);
-  const activeAndClosed =
-    /\bactive\b/.test(text) && /\b(closed|dormant)\b/.test(text) && /\band\b/.test(text);
-  if (approvedAndRejected || activeAndClosed) {
-    const suggestions = approvedAndRejected
-      ? [
-          'How many applications were approved in 2026?',
-          'How many applications were rejected in 2026?',
-        ]
-      : ['How many customers are currently active?', 'How many customers are closed?'];
-    return {
-      question: effective,
-      notes,
-      block: {
-        status: 'clarify',
-        message: approvedAndRejected
-          ? 'An application cannot be both approved and rejected. I can count approved applications or rejected applications separately.'
-          : 'A customer cannot be both active and closed or dormant. I can count those statuses separately.',
-        suggestions,
         interpretedAs: interpretLine({ blocked: 'contradictory status filters' }),
       },
     };

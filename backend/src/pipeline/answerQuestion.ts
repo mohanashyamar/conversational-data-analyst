@@ -47,6 +47,7 @@ import { contradictoryFilters } from '../nlu/contradiction.js';
 import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
 import type { Interpretation } from '../nlu/types.js';
 import { plainInterpretation, presentAnswer, presentNonQuery } from '../presentation/presenter.js';
+import { sqlInterpretation } from '../presentation/sqlInterpretation.js';
 import { formatCurrency, formatNumber } from '../presentation/format.js';
 import { compileQuery } from '../query/builder.js';
 import { TtlCache } from '../query/cache.js';
@@ -163,41 +164,6 @@ function readableSqlLabel(key: string): string {
   if (/\bweekend\b/.test(words)) return 'Weekend';
   if (/\bweekday\b/.test(words) && !/\bday of\b/.test(words)) return 'Weekday';
   return words.replace(/^\w/, (letter) => letter.toUpperCase());
-}
-
-function sqlInterpretation(sql: string): string {
-  const ctes = new Set(
-    [...sql.matchAll(/(?:\bwith\b|,)\s*([a-z_][a-z0-9_]*)\s+as\s*\(/gi)].map(
-      (match) => match[1]?.toLowerCase() ?? '',
-    ),
-  );
-  const tables = [...sql.matchAll(/\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi)]
-    .map((match) => match[1]?.toLowerCase() ?? '')
-    .filter((table) => table && !ctes.has(table));
-  const nouns: Record<string, string> = {
-    customers: 'customers',
-    branches: 'branches',
-    onboarding_applications: 'onboarding applications',
-    transactions: 'transactions',
-  };
-  const subjects = [...new Set(tables.map((table) => nouns[table] ?? table.replaceAll('_', ' ')))];
-  const measures = [...sql.matchAll(/\b(count|sum|avg|min|max)\s*\(/gi)].map((match) => {
-    const fn = match[1]?.toLowerCase();
-    if (fn === 'count') return 'a count';
-    if (fn === 'sum') return 'a total';
-    if (fn === 'avg') return 'an average';
-    if (fn === 'min') return 'a minimum';
-    return 'a maximum';
-  });
-  const grouping = sql.match(/\bgroup by\s+(.+?)(?:\border by\b|\blimit\b|$)/i)?.[1];
-  const dates = [...sql.matchAll(/'(\d{4}-\d{2}-\d{2})'/g)].map((match) => match[1]);
-  const bits = [
-    measures.length > 0 ? [...new Set(measures)].join(' and ') : 'the requested figures',
-    subjects.length > 0 ? `for ${subjects.join(' and ')}` : null,
-    grouping ? `grouped by ${grouping.replace(/[a-z_]+\./gi, '').replaceAll('_', ' ')}` : null,
-    dates.length > 0 ? `from ${dates[0]} to ${dates[dates.length - 1]}` : null,
-  ].filter(Boolean);
-  return `Interpreted as: ${bits.join(', ')}`;
 }
 
 function withoutUnverifiedNumbers(text: string, allowed: Set<string>): string {

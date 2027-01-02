@@ -16,6 +16,7 @@ import { QuerySecurityError } from '../src/security/allowlist.js';
 import { extractEntities } from '../src/nlu/extract.js';
 import { expectedResultShape, reshapeScalarCount, shapeMismatch } from '../src/nlu/resultShape.js';
 import { plainInterpretation } from '../src/presentation/presenter.js';
+import { sqlInterpretation } from '../src/presentation/sqlInterpretation.js';
 import { validateReadOnlySql } from '../src/query/safeSql.js';
 import { executeReadOnlySql } from '../src/query/safeSql.js';
 import { toPercentPoints } from '../src/presentation/units.js';
@@ -150,6 +151,21 @@ describe('root-cause regressions', () => {
       'WITH monthly AS (SELECT COUNT(*) AS n FROM transactions) SELECT n FROM monthly',
     );
     expect(data[0]?.n).toBeGreaterThan(0);
+  });
+
+  it('describes SQL filters, separate date ranges, grouping, and ranking without SQL fragments', () => {
+    const text = sqlInterpretation(
+      "WITH scoped AS (SELECT id FROM transactions) SELECT b.city, COUNT(*) AS n FROM transactions t JOIN branches b ON b.id = t.branch_id WHERE b.city = 'Pune' AND t.channel = 'atm' AND ((t.occurred_at >= '2026-01-01' AND t.occurred_at <= '2026-03-31') OR (t.occurred_at >= '2026-07-01' AND t.occurred_at <= '2026-09-30')) GROUP BY b.city HAVING COUNT(id) >= 1 ORDER BY n DESC LIMIT 5",
+    );
+    expect(text).toMatch(/city is Pune/);
+    expect(text).toMatch(/channel is atm/);
+    expect(text).toMatch(/from 2026-01-01 to 2026-03-31/);
+    expect(text).toMatch(/from 2026-07-01 to 2026-09-30/);
+    expect(text).not.toMatch(/from 2026-01-01 to 2026-09-30/);
+    expect(text).toMatch(/grouped by city/);
+    expect(text).toMatch(/ranked from highest to lowest/);
+    expect(text).toMatch(/at least 1/);
+    expect(text).not.toMatch(/HAVING|COUNT\(|scoped|occurred_at|GROUP BY/i);
   });
 
   it('corrects a unique misspelt city and still rejects an unknown branch', async () => {

@@ -1,4 +1,4 @@
-import type { DatasetId, DimensionId, FilterField, MeasureId } from '@cda/shared';
+import type { DatasetId, DimensionId, FilterField, ListColumnId, MeasureId } from '@cda/shared';
 
 export const ALLOWED_TABLES = [
   'branches',
@@ -60,11 +60,34 @@ export const DATASET_DIMENSIONS: Record<DatasetId, readonly DimensionId[]> = {
     'branch',
     'status',
     'city',
+    'region',
     'rejection_reason',
+    'weekday',
   ],
-  transactions: ['month', 'quarter', 'year', 'segment', 'branch', 'customer', 'channel', 'city'],
-  customers: ['segment', 'branch', 'status', 'city', 'month', 'quarter', 'year'],
-  branches: ['branch', 'city'],
+  transactions: [
+    'month',
+    'quarter',
+    'year',
+    'segment',
+    'branch',
+    'customer',
+    'channel',
+    'city',
+    'region',
+    'weekday',
+  ],
+  customers: [
+    'segment',
+    'branch',
+    'status',
+    'city',
+    'region',
+    'month',
+    'quarter',
+    'year',
+    'weekday',
+  ],
+  branches: ['branch', 'city', 'region'],
 };
 
 export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
@@ -76,16 +99,120 @@ export const DATASET_MEASURES: Record<DatasetId, readonly MeasureId[]> = {
     'rejection_rate',
     'approval_rate',
   ],
-  transactions: ['transaction_count', 'transaction_value', 'avg_transaction_value'],
+  transactions: [
+    'transaction_count',
+    'transaction_value',
+    'avg_transaction_value',
+    'customer_count',
+  ],
   customers: ['customer_count'],
   branches: ['customer_count'],
 };
 
 export const DATASET_FILTERS: Record<DatasetId, readonly FilterField[]> = {
-  onboarding: ['segment', 'branch', 'status', 'date', 'city'],
-  transactions: ['segment', 'branch', 'date', 'channel', 'city'],
-  customers: ['segment', 'branch', 'status', 'date', 'city'],
-  branches: ['city', 'branch'],
+  onboarding: ['segment', 'branch', 'status', 'date', 'city', 'rejection_reason', 'region'],
+  transactions: [
+    'segment',
+    'branch',
+    'date',
+    'channel',
+    'city',
+    'customer',
+    'customer_number',
+    'amount',
+    'txn_type',
+    'region',
+    'status',
+    'weekday',
+  ],
+  customers: [
+    'segment',
+    'branch',
+    'status',
+    'date',
+    'city',
+    'customer',
+    'customer_number',
+    'region',
+  ],
+  branches: ['city', 'branch', 'region'],
+};
+
+export const ALLOWED_TXN_TYPES = ['credit', 'debit', 'transfer'] as const;
+export const ALLOWED_REJECTION_REASONS = [
+  'Incomplete KYC',
+  'Insufficient documents',
+  'Failed identity verification',
+  'Credit policy decline',
+  'Duplicate application',
+  'Address mismatch',
+] as const;
+export const ALLOWED_REGIONS = ['West', 'North', 'South', 'East'] as const;
+
+export const DATASET_LIST_COLUMNS: Record<DatasetId, readonly ListColumnId[]> = {
+  customers: [
+    'customer_number',
+    'full_name',
+    'segment',
+    'branch',
+    'city',
+    'status',
+    'onboarded_at',
+  ],
+  branches: ['code', 'name', 'city', 'region'],
+  onboarding: [
+    'application_number',
+    'applicant_name',
+    'segment',
+    'branch',
+    'city',
+    'submitted_at',
+    'decided_at',
+    'status',
+    'rejection_reason',
+  ],
+  transactions: [
+    'transaction_ref',
+    'customer',
+    'amount',
+    'channel',
+    'txn_type',
+    'occurred_at',
+    'branch',
+    'city',
+    'segment',
+  ],
+};
+
+export const DEFAULT_LIST_COLUMNS: Record<DatasetId, readonly ListColumnId[]> = {
+  customers: [
+    'customer_number',
+    'full_name',
+    'segment',
+    'branch',
+    'city',
+    'status',
+    'onboarded_at',
+  ],
+  branches: ['code', 'name', 'city', 'region'],
+  onboarding: [
+    'application_number',
+    'applicant_name',
+    'segment',
+    'branch',
+    'submitted_at',
+    'status',
+    'rejection_reason',
+  ],
+  transactions: [
+    'transaction_ref',
+    'customer',
+    'amount',
+    'channel',
+    'txn_type',
+    'occurred_at',
+    'branch',
+  ],
 };
 
 export const ALLOWED_SEGMENTS = ['Retail', 'SME', 'Corporate'] as const;
@@ -117,10 +244,13 @@ export const ALLOWED_CITIES = [
 ] as const;
 
 export const MAX_LIMIT = 50;
+export const MAX_AGGREGATE_LIMIT = 500;
+export const DEFAULT_LIST_LIMIT = 50;
+export const MAX_LIST_OFFSET = 5_000;
 export const MAX_FILTER_VALUES = 12;
 
 const FORBIDDEN_SQL =
-  /\b(insert|update|delete|drop|alter|attach|detach|pragma|replace|create|grant|vacuum|reindex|into|exec|execute)\b/i;
+  /\b(insert|update|delete|drop|alter|attach|detach|pragma|create|grant|vacuum|reindex|exec|execute)\b/i;
 
 export function isAllowedTable(value: string): value is AllowedTable {
   return (ALLOWED_TABLES as readonly string[]).includes(value);
@@ -132,7 +262,7 @@ export function isAllowedColumn(table: AllowedTable, column: string): boolean {
 
 export function assertSelectOnly(sql: string): void {
   const trimmed = sql.trim();
-  if (!/^select\b/i.test(trimmed)) {
+  if (!/^(select|with)\b/i.test(trimmed)) {
     throw new QuerySecurityError('Only SELECT statements may be executed.');
   }
   if (trimmed.includes(';') || trimmed.includes('--') || trimmed.includes('/*')) {

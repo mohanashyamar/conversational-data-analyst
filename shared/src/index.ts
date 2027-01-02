@@ -9,6 +9,31 @@ export type ValueFormat = 'text' | 'number' | 'currency' | 'percent' | 'date' | 
 
 export type DatasetId = 'onboarding' | 'transactions' | 'customers' | 'branches';
 
+export type QueryIntent = 'aggregate' | 'list';
+
+export type ListColumnId =
+  | 'customer_number'
+  | 'full_name'
+  | 'applicant_name'
+  | 'application_number'
+  | 'transaction_ref'
+  | 'segment'
+  | 'branch'
+  | 'city'
+  | 'region'
+  | 'status'
+  | 'onboarded_at'
+  | 'submitted_at'
+  | 'decided_at'
+  | 'rejection_reason'
+  | 'customer'
+  | 'amount'
+  | 'channel'
+  | 'txn_type'
+  | 'occurred_at'
+  | 'code'
+  | 'name';
+
 export type DimensionId =
   | 'month'
   | 'quarter'
@@ -19,7 +44,9 @@ export type DimensionId =
   | 'customer'
   | 'channel'
   | 'city'
-  | 'rejection_reason';
+  | 'rejection_reason'
+  | 'region'
+  | 'weekday';
 
 export type TimeGrain = 'month' | 'quarter' | 'year';
 
@@ -35,8 +62,22 @@ export type MeasureId =
   | 'avg_transaction_value'
   | 'customer_count';
 
-export type FilterField = 'segment' | 'branch' | 'status' | 'date' | 'channel' | 'city';
-export type FilterOp = 'eq' | 'in' | 'gte' | 'lte';
+export type FilterField =
+  | 'segment'
+  | 'branch'
+  | 'status'
+  | 'date'
+  | 'channel'
+  | 'city'
+  | 'customer'
+  | 'customer_number'
+  | 'amount'
+  | 'txn_type'
+  | 'rejection_reason'
+  | 'region'
+  | 'weekday';
+export type FilterOp = 'eq' | 'in' | 'nin' | 'gte' | 'lte' | 'gt' | 'lt';
+export type DateField = 'submitted' | 'decided' | 'onboarded' | 'occurred';
 
 export interface QueryFilter {
   field: FilterField;
@@ -46,15 +87,41 @@ export interface QueryFilter {
 
 export interface QuerySpec {
   dataset: DatasetId;
+  intent?: QueryIntent;
   dimensions: DimensionId[];
   measures: MeasureId[];
+  columns?: ListColumnId[];
   filters: QueryFilter[];
   orderBy?: {
     measure?: MeasureId;
     dimension?: DimensionId;
+    column?: ListColumnId;
     direction: 'asc' | 'desc';
   };
   limit?: number;
+  offset?: number;
+  dateField?: DateField;
+  shareOf?: {
+    filters: QueryFilter[];
+  };
+  unhandledConstraints?: string[];
+}
+
+export interface ConversationContext {
+  dataset?: DatasetId;
+  filters: QueryFilter[];
+  measures: MeasureId[];
+  dimensions?: DimensionId[];
+  dateField?: DateField;
+  period?: { from?: string; to?: string };
+}
+
+export interface ConversationTurn {
+  question: string;
+  answerText?: string;
+  spec?: QuerySpec | null;
+  context?: ConversationContext;
+  resultRows?: Array<Record<string, string | number | null>>;
 }
 
 export interface ApiMeta {
@@ -84,6 +151,7 @@ export type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
 
 export interface AskRequest {
   question: string;
+  history?: ConversationTurn[];
 }
 
 export interface KpiItem {
@@ -124,13 +192,18 @@ export interface QueryExplanation {
   templateId: string;
   templateLabel: string;
   rowCount: number;
+  totalCount?: number;
   filters: string[];
   confidence: number;
   interpretation: string;
   sqlPreview: string;
+  evidence?: string;
+  metricDefinition?: string;
 }
 
-export type AnswerStatus = 'answered' | 'unsupported' | 'unsafe' | 'clarify';
+export type AnswerStatus = 'answered' | 'unsupported' | 'unsafe' | 'clarify' | 'chat';
+
+export type AiProviderId = 'mock' | 'groq' | 'gemini' | 'openrouter' | 'grok' | 'openai-compatible';
 
 export interface ClarificationCandidate {
   question: string;
@@ -152,6 +225,15 @@ export interface AnalystAnswer {
   assumptions?: string[];
   candidates?: ClarificationCandidate[];
   followUps?: string[];
+  provider?: AiProviderId;
+  providerLabel?: string;
+  spec?: QuerySpec | null;
+  context?: ConversationContext;
+  evidence?: string;
+  backupWarning?: string;
+  resultRows?: Array<Record<string, string | number | null>>;
+  querySummary?: string;
+  interpretedAs?: string;
 }
 
 export interface SuggestionItem {
@@ -164,6 +246,9 @@ export interface HealthPayload {
   status: 'ok' | 'degraded';
   database: 'ready' | 'missing';
   aiProvider: string;
+  aiProviders?: string[];
+  availableProviders?: string[];
+  commit?: string;
 }
 
 export const EXAMPLE_QUESTIONS: SuggestionItem[] = [
@@ -216,5 +301,10 @@ export const EXAMPLE_QUESTIONS: SuggestionItem[] = [
     id: 'avg-txn-segment',
     question: 'What is the average transaction value by segment?',
     category: 'Transactions',
+  },
+  {
+    id: 'customer-list',
+    question: 'Show the customer list.',
+    category: 'Customers',
   },
 ];

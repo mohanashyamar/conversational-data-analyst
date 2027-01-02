@@ -35,6 +35,10 @@ export const TEMPLATE_QUESTIONS: Record<string, string> = {
   monthly_rejection_rate: 'Show the monthly rejection rate.',
   overall_rejection_rate: 'What is the overall rejection rate?',
   onboarding_by_segment: 'Show onboarding applications by customer segment.',
+  list_customers: 'Show the customer list.',
+  list_branches: 'List all branches.',
+  list_applications: 'List onboarding applications.',
+  list_transactions: 'List transactions.',
 };
 
 const CAPABILITY_HINT =
@@ -45,6 +49,13 @@ export function capabilitySuggestions(): string[] {
 }
 
 export function metaGuidance(question: string): string | null {
+  if (
+    /\b(how many|how much|show|list|count|customers?|branches?|applications?|transactions?|sme|retail|corporate)\b/i.test(
+      question,
+    )
+  ) {
+    return null;
+  }
   const text = question
     .trim()
     .toLowerCase()
@@ -53,7 +64,7 @@ export function metaGuidance(question: string): string | null {
     return `${CAPABILITY_HINT} Ask a question, or pick one of the suggestions.`;
   }
   if (
-    /^(hi|hello|hey|good morning|good afternoon|good evening|namaste)$/.test(text) ||
+    /^(hi|hello|hey|good morning|good afternoon|good evening)$/.test(text) ||
     /^(hi|hello|hey)\b/.test(text)
   ) {
     return `Hello. ${CAPABILITY_HINT} Try one of the suggestions to get started.`;
@@ -64,11 +75,41 @@ export function metaGuidance(question: string): string | null {
   if (/^(help|what can you do|what can you answer|who are you)$/.test(text)) {
     return `${CAPABILITY_HINT} I only run allow-listed, read-only queries.`;
   }
+  if (
+    /^(what data do you have|what data is available|what tables|what can i ask|what do you know|describe the data|what is in the dataset)$/.test(
+      text,
+    )
+  ) {
+    return 'This demo covers branches, customers, onboarding applications, and transactions for 2025–2026. Ask for rates, trends, rankings, or a record list such as “show all customers”.';
+  }
   return null;
 }
 
 export function templateQuestion(templateId: string): string {
-  return TEMPLATE_QUESTIONS[templateId] ?? `${QUERY_TEMPLATES[templateId]?.label ?? templateId}?`;
+  if (TEMPLATE_QUESTIONS[templateId]) return TEMPLATE_QUESTIONS[templateId];
+  if (QUERY_TEMPLATES[templateId]?.label) return `${QUERY_TEMPLATES[templateId]?.label}?`;
+  return 'Show the same analysis with one change.';
+}
+
+export function looksLikeInternalIdentifier(value: string): boolean {
+  return (
+    /[_:]/.test(value) ||
+    /\b(constraint_plan|debit_value|onboarding:|transactions:|customers:)\b/.test(value)
+  );
+}
+
+export function humanizeFollowUps(
+  question: string,
+  spec: QuerySpec,
+  suggestions: string[],
+): string[] {
+  const cleaned = suggestions
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0 && !looksLikeInternalIdentifier(item));
+  if (cleaned.length > 0) return cleaned.slice(0, 3);
+  return buildFollowUps(question, 'monthly_transaction_volume', spec).filter(
+    (item) => !looksLikeInternalIdentifier(item),
+  );
 }
 
 export function candidateFor(templateId: string): ClarificationCandidate {
@@ -248,52 +289,60 @@ export function isMostlySupportedVocabulary(text: string): boolean {
 }
 
 export function buildAssumptions(
-  question: string,
-  templateId: string,
+  _question: string,
+  _templateId: string,
   spec: QuerySpec,
   usedDefault: boolean,
 ): string[] {
-  const entities = extractEntities(question);
   const assumptions: string[] = [];
-  const template = QUERY_TEMPLATES[templateId];
-
-  if (usedDefault && spec.dimensions.includes('branch')) {
-    assumptions.push('Grouped by branch');
-  } else if (usedDefault && spec.dimensions.includes('segment')) {
-    assumptions.push('Grouped by customer segment');
-  } else if (usedDefault && spec.dimensions.includes('month')) {
-    assumptions.push('Grouped by month');
-  } else if (template && usedDefault) {
-    assumptions.push(`Used the default analysis: ${template.label}`);
+  if (spec.dimensions.length > 0) {
+    assumptions.push(
+      `Grouped by ${spec.dimensions.map((dimension) => dimension.replaceAll('_', ' ')).join(', ')}`,
+    );
+  }
+  if (spec.dateField === 'decided') {
+    assumptions.push('Dates use the decision date');
+  } else if (spec.dataset === 'onboarding') {
+    assumptions.push('Dates use the submission date');
   }
 
-  if (entities.dateFrom || entities.dateTo) {
-    assumptions.push(`Dates ${entities.dateFrom ?? 'start'} to ${entities.dateTo ?? 'end'}`);
-  } else if (spec.dataset !== 'branches' && spec.dataset !== 'customers') {
-    assumptions.push('All available dates (2025-2026)');
+  const dateFrom = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
+  const dateTo = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
+  if (dateFrom || dateTo) {
+    assumptions.push(`Dates ${dateFrom?.value ?? 'start'} to ${dateTo?.value ?? 'end'}`);
+  } else if (spec.dataset !== 'branches') {
+    assumptions.push('All available dates in the seeded dataset');
   }
 
-  if (
-    templateId === 'top_customers_by_transaction_value' ||
-    templateId === 'top_branches_by_transaction_value'
-  ) {
-    assumptions.push(`Top ${spec.limit ?? 5}`);
+  for (const filter of spec.filters) {
+    if (filter.field === 'date') continue;
+    const value = Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value);
+    const verb = filter.op === 'nin' ? 'excluding' : 'limited to';
+    assumptions.push(`${verb} ${value}`);
   }
 
-  if (entities.segments.length === 1 && entities.segments[0]) {
-    assumptions.push(`Filtered to ${entities.segments[0]}`);
+  if (spec.limit !== undefined) {
+    assumptions.push(`Showing up to ${spec.limit} rows`);
   }
-  if (entities.branches.length === 1 && entities.branches[0]) {
-    assumptions.push(`Filtered to ${entities.branches[0]}`);
+  if (spec.shareOf) {
+    assumptions.push('Also computed a share against the broader filter set');
   }
-
+  if (usedDefault) {
+    assumptions.push('Used a default grouping because the question did not name one');
+  }
   return assumptions;
 }
 
 export function buildFollowUps(question: string, templateId: string, spec: QuerySpec): string[] {
   const entities = extractEntities(question);
   const followUps: string[] = [];
-  const base = templateQuestion(templateId).replace(/[.?]+$/, '');
+  const base = looksLikeInternalIdentifier(templateId)
+    ? spec.dataset === 'transactions'
+      ? 'Show transaction value'
+      : spec.dataset === 'customers'
+        ? 'How many customers are there'
+        : 'Show onboarding applications'
+    : templateQuestion(templateId).replace(/[.?]+$/, '');
 
   if (spec.dimensions.includes('branch') && !/\bsegment/.test(question.toLowerCase())) {
     if (templateId === 'rejection_rate_by_branch') {
@@ -332,7 +381,11 @@ export function mixedIntentCandidates(text: string): string[] | null {
   if (/\bonboard|\bapplication/.test(text) && !/\breject|\bdecline|\bapprov|\bpending/.test(text)) {
     families.push('onboarding');
   }
-  if (/\bcustomer/.test(text) && !/\btransaction|\bonboard|\bapplication/.test(text)) {
+  const withoutSegment = text.replace(/\bcustomer segments?\b/g, 'segment');
+  if (
+    /\bcustomers?\b/.test(withoutSegment) &&
+    !/\btransaction|\bonboard|\bapplication/.test(text)
+  ) {
     families.push('customer');
   }
   if (families.length < 2) return null;

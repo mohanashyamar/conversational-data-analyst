@@ -1,4 +1,10 @@
-import type { AnalystAnswer, ApiResponse, HealthPayload, SuggestionItem } from '@cda/shared';
+import type {
+  AnalystAnswer,
+  ApiResponse,
+  ConversationTurn,
+  HealthPayload,
+  SuggestionItem,
+} from '@cda/shared';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
@@ -34,11 +40,20 @@ export async function fetchOverview(): Promise<{
   return parseResponse(response);
 }
 
-export async function askQuestion(question: string): Promise<AnalystAnswer> {
+export async function askQuestion(
+  question: string,
+  history: ConversationTurn[] = [],
+  signal?: AbortSignal,
+): Promise<AnalystAnswer> {
   const response = await fetch(apiUrl('/api/ask'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
+    signal: signal ?? AbortSignal.timeout(25_000),
   });
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('The server returned a non-JSON response. Please retry.');
+  }
   return parseResponse<AnalystAnswer>(response);
 }

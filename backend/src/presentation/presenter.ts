@@ -1,8 +1,10 @@
 import type {
+  AiProviderId,
   AnalystAnswer,
   ChartSpec,
   ClarificationCandidate,
   KpiItem,
+  ListColumnId,
   MeasureId,
   PresentationKind,
   QuerySpec,
@@ -10,6 +12,7 @@ import type {
   TableSpec,
   ValueFormat,
 } from '@cda/shared';
+import { containsPlaceholder } from '../nlu/normalizeCompletion.js';
 import type { CompiledQuery } from '../query/builder.js';
 import type { QueryRow } from '../query/executor.js';
 import {
@@ -20,6 +23,7 @@ import {
   formatPercent,
   formatPeriod,
 } from './format.js';
+import { plainFilter } from '../nlu/shareIntent.js';
 
 const MEASURE_LABEL: Record<MeasureId, string> = {
   application_count: 'Applications',
@@ -59,7 +63,132 @@ const DIMENSION_LABEL: Record<string, string> = {
   channel: 'Channel',
   city: 'City',
   rejection_reason: 'Rejection reason',
+  region: 'Region',
+  weekday: 'Weekday',
 };
+
+const LIST_COLUMN_LABEL: Record<ListColumnId, string> = {
+  customer_number: 'Customer number',
+  full_name: 'Name',
+  applicant_name: 'Applicant',
+  application_number: 'Application number',
+  transaction_ref: 'Transaction ref',
+  segment: 'Segment',
+  branch: 'Branch',
+  city: 'City',
+  region: 'Region',
+  status: 'Status',
+  onboarded_at: 'Onboarded',
+  submitted_at: 'Submitted',
+  decided_at: 'Decided',
+  rejection_reason: 'Rejection reason',
+  customer: 'Customer',
+  amount: 'Amount',
+  channel: 'Channel',
+  txn_type: 'Type',
+  occurred_at: 'Date',
+  code: 'Code',
+  name: 'Name',
+};
+
+const LIST_COLUMN_FORMAT: Record<ListColumnId, ValueFormat> = {
+  customer_number: 'text',
+  full_name: 'text',
+  applicant_name: 'text',
+  application_number: 'text',
+  transaction_ref: 'text',
+  segment: 'text',
+  branch: 'text',
+  city: 'text',
+  region: 'text',
+  status: 'text',
+  onboarded_at: 'date',
+  submitted_at: 'date',
+  decided_at: 'date',
+  rejection_reason: 'text',
+  customer: 'text',
+  amount: 'currency',
+  channel: 'text',
+  txn_type: 'text',
+  occurred_at: 'date',
+  code: 'text',
+  name: 'text',
+};
+
+const DATASET_NOUN: Record<QuerySpec['dataset'], string> = {
+  customers: 'customers',
+  branches: 'branches',
+  onboarding: 'applications',
+  transactions: 'transactions',
+};
+
+function naturalMetric(measure: MeasureId, value: string | number | null): string {
+  const formatted = formatValue(value, MEASURE_FORMAT[measure]);
+  const count = asNumber(value);
+  if (measure === 'customer_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} customer${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'transaction_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} transaction${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'application_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'rejected_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} rejected application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'approved_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} approved application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'pending_count') {
+    return `There ${count === 1 ? 'is' : 'are'} ${formatted} pending application${count === 1 ? '' : 's'}`;
+  }
+  if (measure === 'transaction_value') return `The total value is ${formatted}`;
+  if (measure === 'avg_transaction_value') return `The average value is ${formatted}`;
+  if (measure === 'rejection_rate') return `The rejection rate is ${formatted}`;
+  if (measure === 'approval_rate') return `The approval rate is ${formatted}`;
+  return `${MEASURE_LABEL[measure]} is ${formatted}`;
+}
+
+export function plainInterpretation(spec: QuerySpec): string {
+  const measure = spec.measures[0] ? MEASURE_LABEL[spec.measures[0]].toLowerCase() : 'records';
+  const filters = spec.filters
+    .filter((filter) => filter.field !== 'date')
+    .map((filter) => plainFilter(filter));
+  const dateFrom = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'gte');
+  const dateTo = spec.filters.find((filter) => filter.field === 'date' && filter.op === 'lte');
+  const period =
+    dateFrom || dateTo
+      ? `${String(dateFrom?.value ?? 'the start')} to ${String(dateTo?.value ?? 'the end')}`
+      : 'all available dates';
+  const grouping =
+    spec.dimensions.length > 0
+      ? `, grouped by ${spec.dimensions.map((dimension) => DIMENSION_LABEL[dimension]?.toLowerCase() ?? dimension).join(' and ')}`
+      : '';
+  const share = spec.shareOf
+    ? spec.dimensions.length > 0
+      ? ', as a share within each group'
+      : ', as a share of the matching total'
+    : '';
+  const usesDates =
+    spec.filters.some((filter) => filter.field === 'date') ||
+    spec.dimensions.some(
+      (dimension) => dimension === 'month' || dimension === 'quarter' || dimension === 'year',
+    );
+  const dateBasis =
+    spec.dataset === 'onboarding' && usesDates
+      ? spec.dateField === 'decided'
+        ? ', using decision dates'
+        : ', using submission dates'
+      : '';
+  const subject =
+    filters.length > 0
+      ? filters.join(', ')
+      : spec.dataset === 'onboarding'
+        ? 'applications'
+        : spec.dataset;
+  return `Interpreted as: ${measure} for ${subject}, ${period}${dateBasis}${grouping}${share}`;
+}
 
 function formatValue(value: string | number | null, format: ValueFormat): string {
   if (value === null) return '—';
@@ -71,6 +200,16 @@ function formatValue(value: string | number | null, format: ValueFormat): string
 }
 
 function buildTable(spec: QuerySpec, rows: QueryRow[]): TableSpec {
+  if (spec.intent === 'list') {
+    return {
+      columns: (spec.columns ?? []).map((column) => ({
+        key: column,
+        label: LIST_COLUMN_LABEL[column],
+        format: LIST_COLUMN_FORMAT[column],
+      })),
+      rows,
+    };
+  }
   const columns: TableColumn[] = [];
   for (const dimension of spec.dimensions) {
     columns.push({
@@ -93,6 +232,7 @@ function buildTable(spec: QuerySpec, rows: QueryRow[]): TableSpec {
 }
 
 function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
+  if (spec.intent === 'list') return undefined;
   if (rows.length === 0 || spec.measures.length === 0) return undefined;
   const primary = spec.measures[0];
   if (!primary) return undefined;
@@ -101,28 +241,52 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
     return undefined;
   }
 
+  if (
+    spec.dimensions.length > 2 &&
+    (primary === 'rejection_rate' ||
+      primary === 'approval_rate' ||
+      primary === 'avg_transaction_value')
+  ) {
+    return undefined;
+  }
+
   const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
     spec.dimensions.includes(dimension),
   );
-  const seriesDim = spec.dimensions.find((dimension) => dimension !== timeDim);
+  const seriesDims = spec.dimensions.filter((dimension) => dimension !== timeDim);
+  const seriesKeyFor = (row: QueryRow) =>
+    seriesDims.map((dimension) => String(row[dimension] ?? 'Unknown')).join(' – ') || 'Total';
 
-  if (timeDim && seriesDim) {
-    const periods = [...new Set(rows.map((row) => String(row[timeDim] ?? '')))].sort();
-    const seriesKeys = [...new Set(rows.map((row) => String(row[seriesDim] ?? 'Unknown')))];
+  if ((timeDim && seriesDims.length > 0) || spec.dimensions.length > 2) {
+    const axis = timeDim ?? spec.dimensions[0] ?? 'label';
+    const periods = [...new Set(rows.map((row) => String(row[axis] ?? '')))].sort();
+    const seriesKeys = [
+      ...new Set(
+        rows.map((row) =>
+          timeDim ? seriesKeyFor(row) : String(row[spec.dimensions[1] ?? ''] ?? 'Total'),
+        ),
+      ),
+    ];
     const data = periods.map((period) => {
-      const point: Record<string, string | number> = { [timeDim]: formatPeriod(period) };
+      const point: Record<string, string | number> = {
+        [axis]: timeDim ? formatPeriod(period) : period,
+      };
       for (const key of seriesKeys) {
-        const match = rows.find(
-          (row) => String(row[timeDim]) === period && String(row[seriesDim] ?? 'Unknown') === key,
-        );
-        point[key] = asNumber(match?.[primary]);
+        const match = rows.find((row) => {
+          if (String(row[axis] ?? '') !== period) return false;
+          if (timeDim) return seriesKeyFor(row) === key;
+          return String(row[spec.dimensions[1] ?? ''] ?? 'Total') === key;
+        });
+        if (match && match[primary] !== null && match[primary] !== undefined) {
+          point[key] = asNumber(match[primary]);
+        }
       }
       return point;
     });
     return {
       kind: 'line',
-      xKey: timeDim,
-      xLabel: DIMENSION_LABEL[timeDim] ?? 'Period',
+      xKey: axis,
+      xLabel: DIMENSION_LABEL[axis] ?? 'Category',
       yLabel: MEASURE_LABEL[primary],
       valueFormat,
       series: seriesKeys.map((key) => ({ key, label: key })),
@@ -170,6 +334,7 @@ function pivotChart(spec: QuerySpec, rows: QueryRow[]): ChartSpec | undefined {
 }
 
 function buildKpis(spec: QuerySpec, rows: QueryRow[]): KpiItem[] {
+  if (spec.intent === 'list') return [];
   if (rows.length === 1 && spec.dimensions.length === 0) {
     const row = rows[0];
     if (!row) return [];
@@ -196,13 +361,32 @@ function buildKpis(spec: QuerySpec, rows: QueryRow[]): KpiItem[] {
 }
 
 function describeFilters(spec: QuerySpec): string[] {
-  return spec.filters.map((filter) => {
-    const value = Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value);
-    return `${filter.field} ${filter.op} ${value}`;
-  });
+  return spec.filters.map((filter) => plainFilter(filter));
 }
 
-function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): string {
+function buildAnswerText(
+  question: string,
+  spec: QuerySpec,
+  rows: QueryRow[],
+  totalCount?: number,
+): string {
+  if (spec.intent === 'list') {
+    const noun = DATASET_NOUN[spec.dataset];
+    const total = totalCount ?? rows.length;
+    if (total === 0) {
+      return `No matching ${noun} were found for “${question}”. Try removing a filter.`;
+    }
+    const offset = spec.offset ?? 0;
+    const start = total === 0 ? 0 : offset + 1;
+    const end = offset + rows.length;
+    if (total <= rows.length && offset === 0) {
+      return `Here ${total === 1 ? 'is' : 'are'} ${formatNumber(total)} ${
+        total === 1 ? noun.replace(/s$/, '') : noun
+      }. The table lists the matching records.`;
+    }
+    return `Showing ${formatNumber(start)}–${formatNumber(end)} of ${formatNumber(total)} ${noun}. The table is limited to ${spec.limit ?? 50} rows.`;
+  }
+
   if (rows.length === 0) {
     return `No matching records were found for “${question}”. Try widening the date range or removing a filter.`;
   }
@@ -214,14 +398,12 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
 
   if (spec.dimensions.length === 0) {
     const row = rows[0];
-    const parts = spec.measures.map(
-      (item) =>
-        `${MEASURE_LABEL[item]} is ${formatValue(row?.[item] ?? null, MEASURE_FORMAT[item])}`,
-    );
+    const parts = spec.measures.map((item) => naturalMetric(item, row?.[item] ?? null));
     return `${parts.join('. ')}.`;
   }
 
   if (
+    spec.dataset === 'onboarding' &&
     (spec.dimensions.includes('month') ||
       spec.dimensions.includes('quarter') ||
       spec.dimensions.includes('year')) &&
@@ -245,28 +427,86 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
   }
 
   if (measure === 'rejection_rate' && spec.dimensions.includes('branch')) {
+    const direction = spec.orderBy?.direction === 'asc' ? 'lowest' : 'highest';
     const top = rows[0];
-    return `${String(top?.branch ?? 'The leading branch')} has the highest rejection rate at ${formatPercent(
+    return `${String(top?.branch ?? 'The leading branch')} has the ${direction} rejection rate at ${formatPercent(
       asNumber(top?.rejection_rate),
-    )}. Rates are calculated on decided applications (approved + rejected).`;
+    )}, with ${formatNumber(asNumber(top?.rejected_count))} rejected applications. Rates are calculated on decided applications (approved + rejected).`;
+  }
+
+  if (spec.dimensions.includes('year') && spec.dimensions.includes('city')) {
+    const parts = rows.map((row) => {
+      const label = [row.segment, row.city, row.year]
+        .filter((value) => value !== undefined && value !== null && String(value) !== '')
+        .map(String)
+        .join(' ');
+      return `${label}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`;
+    });
+    return `Comparison: ${parts.join(' · ')}.`;
   }
 
   if (
     spec.filters.some((filter) => filter.field === 'segment') &&
     spec.dimensions.includes('segment')
   ) {
-    const parts = rows.map(
-      (row) =>
-        `${String(row.segment)}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`,
-    );
+    const parts = rows.map((row) => {
+      const label = spec.dimensions
+        .map((dimension) => String(row[dimension] ?? ''))
+        .filter(Boolean)
+        .join(' · ');
+      return `${label}: ${formatValue(row[measure] ?? null, MEASURE_FORMAT[measure])}`;
+    });
     return `Comparison: ${parts.join(' · ')}.`;
   }
 
   if (spec.dimensions.includes('customer')) {
-    const top = rows[0];
-    return `${String(top?.customer ?? 'The top customer')} leads with ${formatCurrency(
-      asNumber(top?.transaction_value),
-    )} across ${formatNumber(asNumber(top?.transaction_count))} transactions. The table lists the top ${rows.length} customers.`;
+    const direction = spec.orderBy?.direction === 'asc' ? 'asc' : 'desc';
+    const ranked = [...rows].sort((left, right) =>
+      direction === 'asc'
+        ? asNumber(left[measure]) - asNumber(right[measure])
+        : asNumber(right[measure]) - asNumber(left[measure]),
+    );
+    const top = ranked[0];
+    const count = top?.transaction_count;
+    const countText =
+      count === undefined || count === null
+        ? ''
+        : ` across ${formatNumber(asNumber(count))} transactions`;
+    const rankWord = direction === 'asc' ? 'lowest' : 'highest';
+    return `${String(top?.customer ?? 'The top customer')} has the ${rankWord} ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+      top?.[measure] ?? null,
+      MEASURE_FORMAT[measure],
+    )}${countText}. The table lists ${rows.length} customers.`;
+  }
+
+  if (
+    spec.dimensions.includes('segment') &&
+    spec.dimensions.includes('year') &&
+    measure === 'customer_count'
+  ) {
+    const years = [...new Set(rows.map((row) => String(row.year ?? '')))].sort();
+    const latest = years[years.length - 1];
+    const previous = years[years.length - 2];
+    if (latest && previous) {
+      const growth = [...new Set(rows.map((row) => String(row.segment ?? '')))].map((segment) => {
+        const before = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === previous)
+            ?.customer_count,
+        );
+        const after = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === latest)
+            ?.customer_count,
+        );
+        const pct = before === 0 ? 0 : ((after - before) / before) * 100;
+        return { segment, before, after, pct };
+      });
+      const fastest = [...growth].sort((a, b) => b.pct - a.pct)[0];
+      if (fastest) {
+        return `${fastest.segment} grew fastest, from ${formatNumber(fastest.before)} customers in ${previous} to ${formatNumber(
+          fastest.after,
+        )} in ${latest} (${fastest.pct >= 0 ? '+' : ''}${fastest.pct.toFixed(2)}%).`;
+      }
+    }
   }
 
   const timeDim = (['month', 'quarter', 'year'] as const).find((dimension) =>
@@ -282,16 +522,122 @@ function buildAnswerText(question: string, spec: QuerySpec, rows: QueryRow[]): s
     )}. The chart covers ${new Set(rows.map((row) => row[timeDim])).size} ${timeDim}s.`;
   }
 
-  const leader = rows[0];
-  const dimension = spec.dimensions[0];
-  if (leader && dimension) {
-    return `${String(leader[dimension])} ranks first for ${MEASURE_LABEL[measure].toLowerCase()} at ${formatValue(
+  const direction = spec.orderBy?.direction === 'asc' ? 'asc' : 'desc';
+  const ranked = [...rows].sort((left, right) =>
+    direction === 'asc'
+      ? asNumber(left[measure]) - asNumber(right[measure])
+      : asNumber(right[measure]) - asNumber(left[measure]),
+  );
+  const leader = ranked[0];
+  if (leader && spec.dimensions.length > 0) {
+    const label = spec.dimensions
+      .map((dimension) => String(leader[dimension] ?? ''))
+      .filter(Boolean)
+      .join(' · ');
+    const rankWord = direction === 'asc' ? 'lowest' : 'highest';
+    const measureText =
+      measure === 'customer_count'
+        ? direction === 'asc'
+          ? 'fewest customers'
+          : 'most customers'
+        : `${rankWord} ${MEASURE_LABEL[measure].toLowerCase()}`;
+    return `${label} has the ${measureText} at ${formatValue(
       leader[measure] ?? null,
       MEASURE_FORMAT[measure],
     )}. ${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} included.`;
   }
 
   return `Returned ${rows.length} rows for “${question}”.`;
+}
+
+function collectResultNumbers(
+  rows: QueryRow[],
+  totalCount: number | undefined,
+  spec: QuerySpec,
+): Set<string> {
+  const values = new Set<string>();
+  const add = (value: string | number | null | undefined) => {
+    if (value === null || value === undefined) return;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      values.add(String(value));
+      values.add(String(Math.round(value)));
+      values.add(value.toFixed(1));
+      values.add(value.toFixed(2));
+      values.add(formatNumber(value));
+      values.add(formatNumber(Math.round(value)));
+      values.add(formatPercent(value).replace('%', ''));
+      values.add(formatCurrency(value).replace(/[₹,\s]/g, ''));
+    } else {
+      values.add(String(value));
+    }
+  };
+  for (const row of rows) {
+    for (const value of Object.values(row)) add(value);
+  }
+  add(rows.length);
+  if (totalCount !== undefined) add(totalCount);
+  if (spec.limit !== undefined) add(spec.limit);
+  if (spec.dimensions.includes('segment') && spec.dimensions.includes('year')) {
+    const years = [...new Set(rows.map((row) => String(row.year ?? '')))].sort();
+    const latest = years[years.length - 1];
+    const previous = years[years.length - 2];
+    if (latest && previous) {
+      for (const segment of new Set(rows.map((row) => String(row.segment ?? '')))) {
+        const before = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === previous)
+            ?.customer_count,
+        );
+        const after = asNumber(
+          rows.find((row) => row.segment === segment && String(row.year) === latest)
+            ?.customer_count,
+        );
+        if (before > 0) {
+          add(Number((((after - before) / before) * 100).toFixed(1)));
+          add(Number((((after - before) / before) * 100).toFixed(2)));
+        }
+      }
+    }
+  }
+  return values;
+}
+
+export function numbersInText(text: string): string[] {
+  return [...text.matchAll(/\d[\d,]*\.?\d*/g)].map((match) => match[0] ?? '');
+}
+
+export function answerNumbersMatchResults(
+  text: string,
+  rows: QueryRow[],
+  spec: QuerySpec,
+  totalCount?: number,
+): boolean {
+  const allowed = collectResultNumbers(rows, totalCount, spec);
+  return numbersInText(text).every((token) => {
+    const compact = token.replace(/,/g, '');
+    return allowed.has(token) || allowed.has(compact) || allowed.has(formatNumber(Number(compact)));
+  });
+}
+
+function templatedAnswer(spec: QuerySpec, rows: QueryRow[], totalCount?: number): string {
+  if (spec.intent === 'list') {
+    return `Showing ${rows.length} of ${totalCount ?? rows.length} records.`;
+  }
+  const measure = spec.measures[0];
+  const row = rows[0];
+  if (!measure || !row) return `Returned ${rows.length} rows.`;
+  if (spec.dimensions.length === 0) {
+    return spec.measures
+      .map(
+        (item) =>
+          `${MEASURE_LABEL[item]} is ${formatValue(row[item] ?? null, MEASURE_FORMAT[item])}`,
+      )
+      .join('. ');
+  }
+  const dimension = spec.dimensions[0];
+  return `${String(row[dimension ?? ''] ?? 'The first row')} is ${formatValue(
+    row[measure] ?? null,
+    MEASURE_FORMAT[measure],
+  )}. ${rows.length} rows are included.`;
 }
 
 function choosePresentations(
@@ -317,7 +663,9 @@ function choosePresentations(
   }
 
   let defaultPresentation: PresentationKind = 'table';
-  if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {
+  if (spec.intent === 'list') {
+    defaultPresentation = 'table';
+  } else if (kpis.length > 0 && spec.dimensions.length <= 1 && spec.dimensions[0] !== 'customer') {
     defaultPresentation = 'kpi';
   } else if (chart?.kind === 'line') {
     defaultPresentation = 'line';
@@ -326,6 +674,17 @@ function choosePresentations(
   }
 
   return { presentations: [...new Set(presentations)], defaultPresentation };
+}
+
+function bindSqlPreview(sql: string, params: unknown[]): string {
+  let index = 0;
+  return sql.replace(/\?/g, () => {
+    const value = params[index];
+    index += 1;
+    if (typeof value === 'number') return String(value);
+    if (value === null || value === undefined) return 'NULL';
+    return `'${String(value).replace(/'/g, "''")}'`;
+  });
 }
 
 export function presentAnswer(args: {
@@ -338,16 +697,29 @@ export function presentAnswer(args: {
   templateId: string;
   assumptions?: string[];
   followUps?: string[];
+  totalCount?: number;
+  provider?: AiProviderId;
+  providerLabel?: string;
+  interpretedAs?: string;
 }): AnalystAnswer {
   const table = buildTable(args.spec, args.rows);
   const chart = pivotChart(args.spec, args.rows);
   const kpis = buildKpis(args.spec, args.rows);
   const { presentations, defaultPresentation } = choosePresentations(args.spec, kpis, chart);
+  let answerText = buildAnswerText(args.question, args.spec, args.rows, args.totalCount);
+  if (
+    containsPlaceholder(answerText) ||
+    containsPlaceholder(args.interpretation) ||
+    !answerNumbersMatchResults(answerText, args.rows, args.spec, args.totalCount)
+  ) {
+    answerText = templatedAnswer(args.spec, args.rows, args.totalCount);
+  }
 
   const answer: AnalystAnswer = {
     status: 'answered',
     question: args.question,
-    answerText: buildAnswerText(args.question, args.spec, args.rows),
+    answerText,
+    spec: args.spec,
     presentations,
     defaultPresentation,
     explanation: {
@@ -355,10 +727,15 @@ export function presentAnswer(args: {
       templateId: args.templateId,
       templateLabel: args.compiled.templateLabel,
       rowCount: args.rows.length,
+      ...(args.totalCount !== undefined ? { totalCount: args.totalCount } : {}),
       filters: describeFilters(args.spec),
       confidence: args.confidence,
-      interpretation: args.interpretation,
-      sqlPreview: args.compiled.sql,
+      interpretation:
+        containsPlaceholder(args.interpretation) ||
+        /\b(chain of thought|wait, let me|<think>)\b/i.test(args.interpretation)
+          ? 'Mapped the question to an allow-listed query and answered from the executed rows.'
+          : args.interpretation,
+      sqlPreview: bindSqlPreview(args.compiled.sql, args.compiled.params),
     },
     suggestions: args.followUps ?? [],
   };
@@ -368,27 +745,48 @@ export function presentAnswer(args: {
   if (chart) answer.chart = chart;
   if (args.assumptions && args.assumptions.length > 0) answer.assumptions = args.assumptions;
   if (args.followUps && args.followUps.length > 0) answer.followUps = args.followUps;
+  if (args.provider) answer.provider = args.provider;
+  if (args.providerLabel) answer.providerLabel = args.providerLabel;
+  answer.resultRows = args.rows.slice(0, 10);
+  answer.interpretedAs = args.interpretedAs ?? plainInterpretation(args.spec);
+  delete answer.querySummary;
+  answer.evidence = args.assumptions?.some((item) => item.startsWith('Used a default'))
+    ? 'assumed a default'
+    : 'clear';
+  answer.explanation.evidence = answer.evidence;
+  answer.explanation.metricDefinition = args.spec.measures
+    .map((measure) => MEASURE_LABEL[measure])
+    .join(', ');
   return answer;
 }
 
 export function presentNonQuery(args: {
   question: string;
-  status: 'unsupported' | 'unsafe' | 'clarify';
+  status: 'unsupported' | 'unsafe' | 'clarify' | 'chat';
   message: string;
   suggestions: string[];
   confidence: number;
   candidates?: ClarificationCandidate[];
+  provider?: AiProviderId;
+  providerLabel?: string;
+  interpretedAs?: string;
 }): AnalystAnswer {
   const answer: AnalystAnswer = {
     status: args.status,
     question: args.question,
     answerText: args.message,
+    interpretedAs: args.interpretedAs ?? `Interpreted as: ${args.status}, no query executed`,
     presentations: ['text'],
     defaultPresentation: 'text',
     explanation: {
       tables: [],
       templateId: 'none',
-      templateLabel: args.status === 'clarify' ? 'Needs clarification' : 'No query executed',
+      templateLabel:
+        args.status === 'clarify'
+          ? 'Needs clarification'
+          : args.status === 'chat'
+            ? 'Conversation'
+            : 'No query executed',
       rowCount: 0,
       filters: [],
       confidence: args.confidence,
@@ -398,5 +796,7 @@ export function presentNonQuery(args: {
     suggestions: args.suggestions,
   };
   if (args.candidates && args.candidates.length > 0) answer.candidates = args.candidates;
+  if (args.provider) answer.provider = args.provider;
+  if (args.providerLabel) answer.providerLabel = args.providerLabel;
   return answer;
 }

@@ -318,6 +318,18 @@ button {
   font-size: 1.02rem;
 }
 
+.provider-label {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.interpreted-as {
+  margin: -4px 0 12px;
+  color: var(--ink);
+  font-size: 0.86rem;
+}
+
 .assumptions {
   margin: 0 0 12px;
   padding: 10px 12px;
@@ -520,6 +532,46 @@ th {
   margin: 8px 4px 0;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.voice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.voice-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.voice-btn,
+.voice-bar select,
+.voice-bar input {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.voice-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.voice-toggle input {
+  width: 42px;
+  height: 24px;
+  accent-color: var(--accent);
 }
 
 .skeleton {

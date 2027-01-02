@@ -1,34 +1,40 @@
-import type { QuerySpec } from '@cda/shared';
+import type { AiProviderId, ConversationTurn, QuerySpec } from '@cda/shared';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { QUERY_TEMPLATES } from '../query/catalog.js';
 import { validateQuerySpec } from '../query/validateSpec.js';
-import {
-  ALLOWED_APP_STATUSES,
-  ALLOWED_BRANCHES,
-  ALLOWED_CHANNELS,
-  ALLOWED_CITIES,
-  ALLOWED_CUSTOMER_STATUSES,
-  ALLOWED_SEGMENTS,
-  QuerySecurityError,
-} from '../security/allowlist.js';
+import { recordAttempt } from './ledger.js';
+import { DEFAULT_LIST_COLUMNS, QuerySecurityError } from '../security/allowlist.js';
 import { capabilitySuggestions, metaGuidance } from './clarify.js';
 import { looksLikeSql } from './extract.js';
-import { questionGuardMessage } from './guards.js';
-import { MockAnalyst } from './mockAnalyst.js';
-import { LlmRequestError, OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
+import { containsPlaceholder, normalizeCompletionText } from './normalizeCompletion.js';
+import { looksLikePromptInjection, looksLikeWriteRequest, questionGuardMessage } from './guards.js';
+import { OpenAiCompatibleClient, type ChatClient } from './openaiClient.js';
+import {
+  buildPlannerSystemPrompt,
+  buildPlannerUserPrompt,
+  buildRepairUserPrompt,
+  buildSelfCheckPrompt,
+} from './prompts.js';
+import { validateReadOnlySql } from '../query/safeSql.js';
+import { parseDeclaredOutputs } from '../presentation/units.js';
 import { closestSuggestions } from './suggestions.js';
-import type { Analyst, AnalystContext, Interpretation } from './types.js';
+import {
+  AnalystProviderError,
+  ModelOutputError,
+  type Analyst,
+  type AnalystContext,
+  type Interpretation,
+} from './types.js';
 
 const MAX_MODEL_OUTPUT_CHARS = 8_000;
 
-const SEGMENT_ALIASES: Record<string, (typeof ALLOWED_SEGMENTS)[number]> = {
+const SEGMENT_ALIASES: Record<string, 'Retail' | 'SME' | 'Corporate'> = {
   retail: 'Retail',
   sme: 'SME',
   corporate: 'Corporate',
 };
 
-const CITY_ALIASES: Record<string, (typeof ALLOWED_CITIES)[number]> = {
+const CITY_ALIASES: Record<string, 'Bengaluru'> = {
   bangalore: 'Bengaluru',
   bengaluru: 'Bengaluru',
 };
@@ -40,54 +46,12 @@ export interface LlmAnalystOptions {
   baseUrl?: string;
   model?: string;
   timeoutMs?: number;
-  fallback?: Analyst;
-}
-
-function buildSystemPrompt(context: AnalystContext): string {
-  const templates = Object.values(QUERY_TEMPLATES)
-    .map((template) => `- ${template.id}: ${template.label}`)
-    .join('\n');
-
-  return [
-    'You convert banking analytics questions into a JSON query specification.',
-    'You MUST NOT write SQL, table DDL, or any database command.',
-    'Return ONLY a JSON object with this shape:',
-    '{',
-    '  "kind": "query" | "clarify" | "unsupported" | "unsafe",',
-    '  "rationale": string,',
-    '  "suggestions": string[],',
-    '  "assumptions": string[],',
-    '  "candidates": [{"question": string, "label": string, "templateId": string}],',
-    '  "spec": {',
-    '    "dataset": "onboarding" | "transactions" | "customers" | "branches",',
-    '    "dimensions": string[],',
-    '    "measures": string[],',
-    '    "filters": [{"field": string, "op": "eq"|"in"|"gte"|"lte", "value": string|number|array}],',
-    '    "orderBy": {"measure"?: string, "dimension"?: string, "direction": "asc"|"desc"},',
-    '    "limit": number,',
-    '    "timeGrain": "month"|"quarter"|"year",',
-    '    "topN": number,',
-    '    "sort": {"measure"?: string, "dimension"?: string, "direction": "asc"|"desc"}',
-    '  } | null',
-    '}',
-    'timeGrain, topN, and sort are optional aliases: time grain is stored as a month/quarter/year dimension, top-N is spec.limit, and sort is spec.orderBy.',
-    'Allowed dimensions: month, quarter, year, segment, branch, status, customer, channel, city, rejection_reason.',
-    'Allowed measures: application_count, approved_count, rejected_count, pending_count, rejection_rate, approval_rate, transaction_count, transaction_value, avg_transaction_value, customer_count.',
-    `Allowed segments: ${ALLOWED_SEGMENTS.join(', ')}.`,
-    `Allowed application statuses: ${ALLOWED_APP_STATUSES.join(', ')}.`,
-    `Allowed customer statuses: ${ALLOWED_CUSTOMER_STATUSES.join(', ')}.`,
-    `Allowed channels: ${ALLOWED_CHANNELS.join(', ')}.`,
-    `Allowed branches: ${(context.knownBranches.length > 0 ? context.knownBranches : [...ALLOWED_BRANCHES]).join(', ')}.`,
-    `Allowed cities: ${(context.knownCities.length > 0 ? context.knownCities : [...ALLOWED_CITIES]).join(', ')}.`,
-    'Date filters must use YYYY-MM-DD with gte/lte.',
-    'If the user asks for SQL or a write, set kind to unsafe and spec to null.',
-    'If the question is ambiguous or could reasonably mean two or more analyses, do NOT guess. Set kind to clarify, spec to null, and return 2 or 3 candidates. Each candidate.question must be a concrete, ready-to-run natural-language question, and candidate.label must name the analysis.',
-    'If the question is under-specified but clearly one analysis, set kind to query, fill the spec with sensible defaults, and list those defaults in assumptions. Examples: no grouping -> group by branch for rejection questions; no date range -> all available dates 2025-2026; no top-N -> top 5.',
-    'If the question cannot be answered from this schema, set kind to unsupported, spec to null, and include close suggestions.',
-    'Never return SQL inside rationale, suggestions, assumptions, or candidate questions.',
-    'Example analyses:',
-    templates,
-  ].join('\n');
+  maxTokens?: number;
+  fallbackModels?: string[];
+  extraHeaders?: Record<string, string>;
+  fallback?: Analyst | null;
+  providerId?: AiProviderId;
+  providerLabel?: string;
 }
 
 function extractBalancedObject(text: string): string | null {
@@ -124,20 +88,13 @@ function extractBalancedObject(text: string): string | null {
 }
 
 export function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  const trimmed = normalizeCompletionText(raw);
   if (trimmed.length === 0) {
     throw new QuerySecurityError('Model output was empty.');
   }
   if (trimmed.length > MAX_MODEL_OUTPUT_CHARS) {
     throw new QuerySecurityError('Model output exceeded the maximum allowed size.');
   }
-  if (
-    looksLikeSql(trimmed) ||
-    /\b(select|insert|update|delete|drop|alter)\b[\s\S]*\b(from|into|table)\b/i.test(trimmed)
-  ) {
-    throw new QuerySecurityError('Model output contained SQL. Only a JSON query spec is accepted.');
-  }
-
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] ?? trimmed).trim();
   const objectText = extractBalancedObject(candidate);
@@ -170,11 +127,123 @@ function canonicalizeValue(field: string, value: unknown): unknown {
   return value;
 }
 
+function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string');
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    return value
+      .split(/[,\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function coerceNumber(value: unknown): unknown {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return value;
+}
+
 function coerceSpec(input: unknown): unknown {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     return input;
   }
   const record = { ...(input as Record<string, unknown>) };
+  if (typeof record.dataset === 'string') {
+    const dataset = record.dataset.trim().toLowerCase();
+    if (dataset === 'applications' || dataset === 'onboarding_applications') {
+      record.dataset = 'onboarding';
+    } else {
+      record.dataset = dataset;
+    }
+  }
+  if (record.groupBy !== undefined && record.dimensions === undefined) {
+    record.dimensions = record.groupBy;
+  }
+  if (record.metrics !== undefined && record.measures === undefined) {
+    record.measures = record.metrics;
+  }
+  record.dimensions = asStringList(record.dimensions);
+  record.measures = asStringList(record.measures);
+  if (record.filters === undefined || record.filters === null) record.filters = [];
+  else if (!Array.isArray(record.filters)) {
+    throw new QuerySecurityError('Model output included malformed filters.');
+  }
+  if (record.dateField === null || record.dateField === '') delete record.dateField;
+  if (record.orderBy === null) delete record.orderBy;
+  if (record.limit === null) delete record.limit;
+  if (record.offset === null) delete record.offset;
+  if (record.shareOf === null || record.shareOf === undefined) delete record.shareOf;
+  else if (Array.isArray(record.shareOf)) record.shareOf = { filters: record.shareOf };
+  else if (
+    typeof record.shareOf === 'object' &&
+    record.shareOf !== null &&
+    !Array.isArray((record.shareOf as { filters?: unknown }).filters)
+  ) {
+    delete record.shareOf;
+  }
+  if (
+    typeof record.orderBy === 'object' &&
+    record.orderBy !== null &&
+    !(record.orderBy as { measure?: unknown }).measure &&
+    !(record.orderBy as { dimension?: unknown }).dimension &&
+    !(record.orderBy as { column?: unknown }).column
+  ) {
+    delete record.orderBy;
+  }
+  if (typeof record.limit === 'number' && record.limit > 500) record.limit = 500;
+  if (typeof record.limit !== 'undefined') record.limit = coerceNumber(record.limit);
+  if (typeof record.offset !== 'undefined') record.offset = coerceNumber(record.offset);
+  if (typeof record.topN !== 'undefined') record.topN = coerceNumber(record.topN);
+
+  if (typeof record.dateField === 'string') {
+    const dateField = record.dateField.trim().toLowerCase();
+    record.dateField = /decid|decision|approv|disburs/.test(dateField)
+      ? 'decided'
+      : /submit|application/.test(dateField)
+        ? 'submitted'
+        : dateField;
+  }
+  if (typeof record.dateFrom === 'string' || typeof record.dateTo === 'string') {
+    const filters = Array.isArray(record.filters) ? [...record.filters] : [];
+    if (typeof record.dateFrom === 'string') {
+      filters.push({ field: 'date', op: 'gte', value: record.dateFrom });
+    }
+    if (typeof record.dateTo === 'string') {
+      filters.push({ field: 'date', op: 'lte', value: record.dateTo });
+    }
+    record.filters = filters;
+  }
+
+  if (record.intent === 'list') {
+    record.intent = 'list';
+    record.dimensions = [];
+    record.measures = [];
+    if (
+      (!Array.isArray(record.columns) || record.columns.length === 0) &&
+      typeof record.dataset === 'string' &&
+      record.dataset in DEFAULT_LIST_COLUMNS
+    ) {
+      record.columns = [
+        ...DEFAULT_LIST_COLUMNS[record.dataset as keyof typeof DEFAULT_LIST_COLUMNS],
+      ];
+    }
+  } else if (
+    Array.isArray(record.measures) &&
+    record.measures.length === 0 &&
+    typeof record.dataset === 'string'
+  ) {
+    if (record.dataset === 'onboarding') record.measures = ['application_count'];
+    if (record.dataset === 'transactions') record.measures = ['transaction_value'];
+    if (record.dataset === 'customers' || record.dataset === 'branches') {
+      record.measures = ['customer_count'];
+    }
+  }
+
   const dimensions = Array.isArray(record.dimensions)
     ? record.dimensions.filter((item): item is string => typeof item === 'string')
     : [];
@@ -201,16 +270,91 @@ function coerceSpec(input: unknown): unknown {
       if (typeof filter !== 'object' || filter === null) return filter;
       const item = { ...(filter as Record<string, unknown>) };
       if (typeof item.field === 'string') {
-        item.value = canonicalizeValue(item.field, item.value);
+        const field = item.field.trim().toLowerCase();
+        item.field =
+          field === 'name' || field === 'customer_name' || field === 'full_name'
+            ? 'customer'
+            : field;
+        item.value = canonicalizeValue(String(item.field), item.value);
+      }
+      if (typeof item.operator === 'string' && typeof item.op !== 'string') {
+        item.op = item.operator;
+      }
+      if (typeof item.field === 'string') {
+        const field = item.field.trim().toLowerCase();
+        if (
+          [
+            'occurred_at',
+            'submitted_at',
+            'decided_at',
+            'onboarded_at',
+            'occurred',
+            'submitted',
+            'decided',
+            'onboarded',
+          ].includes(field)
+        ) {
+          item.field = 'date';
+        }
+      }
+      if (typeof item.op === 'string') {
+        const op = item.op.trim().toLowerCase();
+        item.op =
+          op === '=' || op === '==' || op === 'equals'
+            ? 'eq'
+            : op === '>='
+              ? 'gte'
+              : op === '<='
+                ? 'lte'
+                : op === '>'
+                  ? 'gt'
+                  : op === '<'
+                    ? 'lt'
+                    : op;
       }
       return item;
     });
   }
 
+  if (typeof record.orderBy === 'object' && record.orderBy !== null) {
+    const order = { ...(record.orderBy as Record<string, unknown>) };
+    if (typeof order.direction === 'string') {
+      order.direction = order.direction.toLowerCase() === 'asc' ? 'asc' : 'desc';
+    }
+    record.orderBy = order;
+  }
+
   delete record.timeGrain;
   delete record.topN;
   delete record.sort;
+  delete record.groupBy;
+  delete record.metrics;
+  delete record.dateFrom;
+  delete record.dateTo;
   return record;
+}
+
+export function sanitizePlannerText(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || value.trim() === '') return fallback;
+  const text = value
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .trim();
+  if (text === '') return fallback;
+  if (
+    /^(the user asked|the user wants|the user is asking|the user requested|the user's query|the user's input|user asks|user wants|i need to|let me|we need to|the question is)/i.test(
+      text,
+    ) ||
+    /\bthe user's input is incomplete\b/i.test(text) ||
+    /\bspec vocabulary\b|\btyped spec\b|\bin the schema\b/i.test(text) ||
+    /\b(chain of thought|reasoning:|wait, let me|let me re-check|let me check)\b/i.test(text)
+  ) {
+    return fallback;
+  }
+  if (containsPlaceholder(text)) return fallback;
+  if (/\blowest highest\b/i.test(text)) return fallback;
+  return text;
 }
 
 function asStringArray(value: unknown): string[] {
@@ -289,10 +433,10 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
         templateId: null,
         spec: null,
-        rationale:
-          typeof record.rationale === 'string' && record.rationale.trim() !== ''
-            ? record.rationale
-            : 'The question was ambiguous, but the model did not return enough concrete alternatives.',
+        rationale: sanitizePlannerText(
+          record.rationale,
+          'That question is incomplete. Please name the measure, place, or period you want.',
+        ),
         suggestions: fallbackSuggestions,
       };
     }
@@ -301,29 +445,49 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       confidence: typeof record.confidence === 'number' ? record.confidence : 0.45,
       templateId: null,
       spec: null,
-      rationale:
-        typeof record.rationale === 'string' && record.rationale.trim() !== ''
-          ? record.rationale
-          : 'That question could match more than one analysis. Pick the interpretation you meant.',
+      rationale: sanitizePlannerText(
+        record.rationale,
+        'That question could match more than one analysis. Pick the interpretation you meant.',
+      ),
       suggestions: candidates.map((candidate) => candidate.question),
       candidates,
     };
   }
 
-  if (record.kind === 'unsupported' || record.kind === 'unsafe') {
+  if (record.kind === 'chat') {
     return {
-      kind: record.kind,
-      confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
+      kind: 'chat',
+      confidence: typeof record.confidence === 'number' ? record.confidence : 0.7,
       templateId: null,
       spec: null,
-      rationale:
-        typeof record.rationale === 'string' && record.rationale.trim() !== ''
-          ? record.rationale
-          : record.kind === 'unsafe'
-            ? 'The model output was classified as unsafe.'
-            : 'The question could not be mapped to a supported analysis.',
+      rationale: sanitizePlannerText(
+        typeof record.answer === 'string' ? record.answer : record.rationale,
+        'I can answer questions about this banking dataset. Try a suggested question.',
+      ),
       suggestions: fallbackSuggestions,
     };
+  }
+
+  if (record.kind === 'unsupported' || record.kind === 'unsafe') {
+    const questionIsUnsafe =
+      looksLikeSql(question) ||
+      looksLikeWriteRequest(question) ||
+      looksLikePromptInjection(question);
+    if (record.kind === 'unsafe' && !questionIsUnsafe && (record.spec || record.sql)) {
+      record.kind = 'query';
+    } else {
+      return {
+        kind: record.kind === 'unsafe' && !questionIsUnsafe ? 'unsupported' : record.kind,
+        confidence: typeof record.confidence === 'number' ? record.confidence : 0.4,
+        templateId: null,
+        spec: null,
+        rationale: sanitizePlannerText(
+          record.rationale,
+          'I could not map that question to this dataset.',
+        ),
+        suggestions: fallbackSuggestions,
+      };
+    }
   }
 
   const specSource =
@@ -333,6 +497,25 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
         ? record
         : null;
 
+  const rationaleSource = record.rationale;
+
+  const sqlText = typeof record.sql === 'string' ? record.sql.trim() : '';
+  if (sqlText && (specSource === null || specSource === undefined)) {
+    const sql = validateReadOnlySql(sqlText);
+    return {
+      kind: 'query',
+      confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
+      templateId: null,
+      spec: null,
+      sql,
+      rationale: sanitizePlannerText(
+        rationaleSource,
+        'Mapped the question to a validated read-only SELECT.',
+      ),
+      suggestions: [],
+    };
+  }
+
   if (specSource === null || specSource === undefined) {
     throw new QuerySecurityError('Model output used an unknown interpretation kind.');
   }
@@ -341,6 +524,21 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
   try {
     spec = validateQuerySpec(coerceSpec(specSource));
   } catch (error) {
+    if (sqlText) {
+      const sql = validateReadOnlySql(sqlText);
+      return {
+        kind: 'query',
+        confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
+        templateId: null,
+        spec: null,
+        sql,
+        rationale: sanitizePlannerText(
+          rationaleSource,
+          'Mapped the question to a validated read-only SELECT.',
+        ),
+        suggestions: [],
+      };
+    }
     if (error instanceof QuerySecurityError) {
       throw error;
     }
@@ -353,30 +551,79 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
     confidence: typeof record.confidence === 'number' ? Math.min(0.99, record.confidence) : 0.8,
     templateId: typeof record.templateId === 'string' ? record.templateId : null,
     spec,
-    rationale:
-      typeof record.rationale === 'string' && record.rationale.trim() !== ''
-        ? record.rationale
-        : 'Mapped the question to an allow-listed query specification.',
+    rationale: sanitizePlannerText(
+      rationaleSource,
+      'Mapped the question to an allow-listed query specification.',
+    ),
     suggestions: [],
   };
   if (assumptions.length > 0) interpretation.assumptions = assumptions;
+  if (Array.isArray(record.removed)) {
+    interpretation.removed = record.removed.filter(
+      (item): item is string => typeof item === 'string',
+    );
+  }
+  if (typeof record.language === 'string') interpretation.language = record.language;
+  if (
+    record.resultShape === 'scalar' ||
+    record.resultShape === 'ranking' ||
+    record.resultShape === 'grouped' ||
+    record.resultShape === 'comparison' ||
+    record.resultShape === 'list'
+  ) {
+    interpretation.resultShape = record.resultShape;
+  }
+  const outputs = parseDeclaredOutputs(record.outputs);
+  if (outputs.length > 0) interpretation.outputs = outputs;
+  if (typeof record.shareRequested === 'boolean')
+    interpretation.shareRequested = record.shareRequested;
+  return interpretation;
+}
+
+function attachPlanMetadata(interpretation: Interpretation, raw: string): Interpretation {
+  try {
+    const payload = extractJsonObject(raw);
+    if (typeof payload !== 'object' || payload === null) return interpretation;
+    const record = payload as Record<string, unknown>;
+    if (typeof record.language === 'string') interpretation.language = record.language;
+    if (
+      record.resultShape === 'scalar' ||
+      record.resultShape === 'ranking' ||
+      record.resultShape === 'grouped' ||
+      record.resultShape === 'comparison' ||
+      record.resultShape === 'list'
+    ) {
+      interpretation.resultShape = record.resultShape;
+    }
+    const outputs = parseDeclaredOutputs(record.outputs);
+    if (outputs.length > 0) interpretation.outputs = outputs;
+    if (typeof record.shareRequested === 'boolean') {
+      interpretation.shareRequested = record.shareRequested;
+    }
+  } catch {
+    return interpretation;
+  }
   return interpretation;
 }
 
 export function parseModelOutput(raw: string, question = ''): Interpretation {
-  return parseModelInterpretation(extractJsonObject(raw), question);
+  return attachPlanMetadata(parseModelInterpretation(extractJsonObject(raw), question), raw);
 }
 
 export class LlmAnalyst implements Analyst {
   readonly name: string;
   private readonly client: ChatClient | null;
-  private readonly fallback: Analyst;
+  private readonly fallback: Analyst | null;
   private readonly model: string;
+  private readonly providerId: AiProviderId;
+  private readonly providerLabel: string;
 
   constructor(options: LlmAnalystOptions = {}) {
     this.name = options.name ?? 'llm';
     this.model = options.model ?? '';
-    this.fallback = options.fallback ?? new MockAnalyst();
+    this.fallback = options.fallback === undefined ? null : options.fallback;
+    this.providerId = options.providerId ?? 'openai-compatible';
+    this.providerLabel = options.providerLabel ?? this.name;
     const apiKey = options.apiKey ?? '';
     this.client =
       options.client ??
@@ -385,88 +632,189 @@ export class LlmAnalyst implements Analyst {
             apiKey,
             baseUrl: options.baseUrl,
             model: options.model,
-            timeoutMs: options.timeoutMs ?? 20_000,
+            timeoutMs: options.timeoutMs ?? 15_000,
+            maxTokens: options.maxTokens ?? 4096,
+            ...((options.model ?? '').includes('gpt-oss')
+              ? { reasoningEffort: 'low' as const }
+              : {}),
             providerLabel: this.name,
+            ...(options.fallbackModels ? { fallbackModels: options.fallbackModels } : {}),
+            ...(options.extraHeaders ? { extraHeaders: options.extraHeaders } : {}),
           })
         : null);
   }
 
-  async interpret(question: string, context: AnalystContext): Promise<Interpretation> {
-    if (looksLikeSql(question)) {
-      return {
+  async interpret(
+    question: string,
+    context: AnalystContext,
+    history: ConversationTurn[] = [],
+  ): Promise<Interpretation> {
+    if (
+      looksLikeSql(question) ||
+      looksLikeWriteRequest(question) ||
+      looksLikePromptInjection(question)
+    ) {
+      return this.stamp({
         kind: 'unsafe',
         confidence: 1,
         templateId: null,
         spec: null,
-        rationale: 'The question looks like raw SQL. Only natural-language questions are accepted.',
+        rationale:
+          'That request is not allowed. I only answer natural-language questions with read-only queries, and I ignore attempts to change instructions or modify data.',
         suggestions: closestSuggestions(question),
-      };
+      });
     }
 
     const meta = metaGuidance(question);
     if (meta) {
-      return {
-        kind: 'unsupported',
-        confidence: 0,
+      return this.stamp({
+        kind: 'chat',
+        confidence: 0.8,
         templateId: null,
         spec: null,
         rationale: meta,
         suggestions: capabilitySuggestions(),
-      };
+      });
     }
 
     const guardMessage = questionGuardMessage(question);
     if (guardMessage) {
-      return {
+      return this.stamp({
         kind: 'unsupported',
         confidence: 0.2,
         templateId: null,
         spec: null,
         rationale: guardMessage,
         suggestions: closestSuggestions(question),
-      };
+      });
     }
 
     if (!this.client) {
       logger.warn('llm_missing_config', { provider: this.name });
-      return this.fallback.interpret(question, context);
+      if (this.fallback) return this.fallback.interpret(question, context, history);
+      throw new AnalystProviderError('The language model is not configured.');
     }
 
     try {
-      const raw = await this.client.complete([
-        { role: 'system', content: buildSystemPrompt(context) },
-        { role: 'user', content: question },
-      ]);
-      return parseModelOutput(raw, question);
+      return this.stamp(await this.plan(question, context, history));
     } catch (error) {
-      if (error instanceof LlmRequestError && error.kind === 'model') {
-        logger.warn('llm_invalid_model_fallback_mock', {
+      if (this.fallback) {
+        logger.warn('llm_fallback_mock', {
           provider: this.name,
           model: this.model,
-          error: error.message,
+          error: error instanceof Error ? error.message : 'unknown',
         });
-        const fallback = await this.fallback.interpret(question, context);
+        const fallback = await this.fallback.interpret(question, context, history);
+        const highConfidence =
+          (fallback.kind === 'query' && fallback.confidence >= 0.75) ||
+          fallback.kind === 'unsafe' ||
+          fallback.kind === 'chat';
+        if (!highConfidence) {
+          return this.stamp({
+            kind: 'unsupported',
+            confidence: 0,
+            templateId: null,
+            spec: null,
+            rationale:
+              "I couldn't answer that reliably. Try rephrasing with a branch, segment, date range, or one of the suggested questions.",
+            suggestions: fallback.suggestions,
+          });
+        }
         return {
           ...fallback,
-          rationale: `${fallback.rationale} The configured model was rejected, so the mock interpreter answered instead.`,
+          rationale: fallback.rationale,
         };
       }
-
-      const message =
-        error instanceof QuerySecurityError
-          ? error.message
-          : error instanceof LlmRequestError
-            ? error.message
-            : 'The language model request failed or returned an unusable response.';
-      return {
-        kind: error instanceof QuerySecurityError ? 'unsafe' : 'unsupported',
-        confidence: 0,
-        templateId: null,
-        spec: null,
-        rationale: message,
-        suggestions: closestSuggestions(question),
-      };
+      if (error instanceof ModelOutputError || error instanceof AnalystProviderError) throw error;
+      throw new AnalystProviderError(
+        error instanceof Error ? error.message : 'The language model request failed.',
+      );
     }
+  }
+
+  private async completeCounted(
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  ): Promise<string> {
+    if (!this.client) throw new AnalystProviderError('The language model is not configured.');
+    const started = Date.now();
+    const text = await this.client.complete(messages);
+    recordAttempt(this.name, this.model, { ok: true, latencyMs: Date.now() - started });
+    return text;
+  }
+
+  private stamp(interpretation: Interpretation): Interpretation {
+    return {
+      ...interpretation,
+      provider: this.providerId,
+      providerLabel: this.providerLabel,
+    };
+  }
+
+  private async plan(
+    question: string,
+    context: AnalystContext,
+    history: ConversationTurn[],
+  ): Promise<Interpretation> {
+    if (!this.client) {
+      throw new AnalystProviderError('The language model is not configured.');
+    }
+    const system = buildPlannerSystemPrompt(context);
+    const first = await this.completeCounted([
+      { role: 'system', content: system },
+      { role: 'user', content: buildPlannerUserPrompt(question, history) },
+    ]);
+    try {
+      const parsed = parseModelOutput(first, question);
+      if (parsed.kind !== 'query' || parsed.spec || parsed.sql) return parsed;
+      throw new QuerySecurityError('The plan did not include a query or a read-only SELECT.');
+    } catch (error) {
+      const validationError = error instanceof Error ? error.message : 'Invalid model output.';
+      logger.warn('llm_spec_repair', { provider: this.name, error: validationError });
+      const repaired = await this.completeCounted([
+        { role: 'system', content: system },
+        {
+          role: 'user',
+          content: buildRepairUserPrompt(question, first, validationError, history),
+        },
+      ]);
+      try {
+        return parseModelOutput(repaired, question);
+      } catch (repairError) {
+        throw new ModelOutputError(
+          repairError instanceof Error
+            ? repairError.message
+            : 'The language model returned an unusable query plan.',
+        );
+      }
+    }
+  }
+
+  async review(
+    question: string,
+    plan: string,
+    rows: Array<Record<string, string | number | null>>,
+  ): Promise<Interpretation | null> {
+    if (!this.client) return null;
+    const raw = await this.completeCounted([
+      { role: 'system', content: buildPlannerSystemPrompt({ knownBranches: [], knownCities: [] }) },
+      { role: 'user', content: buildSelfCheckPrompt(question, plan, rows.slice(0, 8)) },
+    ]);
+    const parsed = JSON.parse(raw.includes('{') ? raw.slice(raw.indexOf('{')) : raw) as {
+      ok?: boolean;
+      spec?: unknown;
+      sql?: unknown;
+      reason?: string;
+    };
+    if (parsed.ok !== false) return null;
+    return parseModelInterpretation(
+      {
+        kind: 'query',
+        rationale: parsed.reason ?? 'Repaired the plan after the result check.',
+        spec: parsed.spec ?? null,
+        sql: parsed.sql ?? null,
+      },
+      question,
+    );
   }
 }
 

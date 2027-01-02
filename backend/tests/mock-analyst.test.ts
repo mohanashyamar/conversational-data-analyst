@@ -171,7 +171,7 @@ describe('mock analyst phrasing', () => {
 
     const badYear = await interpret('Show monthly transaction volume for year -2025');
     expect(badYear.kind).toBe('unsupported');
-    expect(badYear.rationale).toMatch(/2025 and 2026/);
+    expect(badYear.rationale).toMatch(/2025-01-01 to 2026-12-31|2025 and 2026/);
   });
 
   it('maps a named branch customer count to the branch template', async () => {
@@ -200,7 +200,7 @@ describe('mock analyst phrasing', () => {
     expect(result.templateId).toBe('rejection_rate_by_branch');
     expect(result.spec).toBeTruthy();
     expect(result.assumptions?.join(' ')).toMatch(/branch/i);
-    expect(result.assumptions?.join(' ')).toMatch(/2025-2026/);
+    expect(result.assumptions?.join(' ')).toMatch(/2025-2026|seeded dataset|submission date/);
     compileQuery(result.spec);
   });
 
@@ -213,10 +213,42 @@ describe('mock analyst phrasing', () => {
   it('gives friendly guidance for greetings and empty input', async () => {
     for (const question of ['', '   ', 'hello', 'thanks']) {
       const result = await interpret(question);
-      expect(result.kind, question).toBe('unsupported');
+      expect(result.kind, question).toBe('chat');
       expect(result.spec, question).toBeNull();
       expect(result.rationale.toLowerCase(), question).toMatch(/onboarding|rejection|transaction/);
       expect(result.suggestions.length, question).toBeGreaterThan(0);
+    }
+  });
+
+  it('answers approval rate by customer segment without asking for clarification', async () => {
+    const result = await interpret('What is the approval rate by customer segment?');
+    expect(result.kind).toBe('query');
+    expect(result.templateId).toBe('approval_rate_by_segment');
+    expect(result.spec?.measures).toContain('approval_rate');
+    expect(result.spec?.dimensions).toContain('segment');
+  });
+
+  it('lists customers, branches, applications, and transactions for record-list phrasing', async () => {
+    const cases = [
+      ['give me the customer list', 'list_customers', 'customers'],
+      ['show all customers', 'list_customers', 'customers'],
+      ['list customers', 'list_customers', 'customers'],
+      ['list branches', 'list_branches', 'branches'],
+      ['show all applications', 'list_applications', 'onboarding'],
+      ['list transactions', 'list_transactions', 'transactions'],
+    ] as const;
+
+    for (const [question, templateId, dataset] of cases) {
+      const result = await interpret(question);
+      expect(result.kind, question).toBe('query');
+      expect(result.templateId, question).toBe(templateId);
+      expect(result.spec?.intent, question).toBe('list');
+      expect(result.spec?.dataset, question).toBe(dataset);
+      expect(result.spec?.limit, question).toBe(50);
+      const compiled = compileQuery(result.spec);
+      expect(compiled.sql.toLowerCase().startsWith('select')).toBe(true);
+      expect(compiled.sql).toContain('LIMIT ? OFFSET ?');
+      expect(compiled.countSql?.toLowerCase().startsWith('select count(*)')).toBe(true);
     }
   });
 

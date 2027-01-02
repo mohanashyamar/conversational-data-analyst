@@ -51,6 +51,11 @@ export function AssistantMessage({
   return (
     <div className="bubble assistant">
       <p className="answer-text">{answer.answerText}</p>
+      {answer.interpretedAs ? <p className="interpreted-as">{answer.interpretedAs}</p> : null}
+      {answer.backupWarning ? <p className="provider-label">{answer.backupWarning}</p> : null}
+      {answer.providerLabel ? (
+        <p className="provider-label">Answered with {answer.providerLabel}</p>
+      ) : null}
 
       {answer.assumptions && answer.assumptions.length > 0 ? (
         <div className="assumptions" aria-label="Assumptions used">
@@ -162,11 +167,21 @@ export function AssistantMessage({
             {explanation.templateId} — {explanation.templateLabel}
           </dd>
           <dt>Rows</dt>
-          <dd>{explanation.rowCount}</dd>
+          <dd>
+            {explanation.totalCount !== undefined
+              ? `${explanation.rowCount} shown of ${explanation.totalCount}`
+              : explanation.rowCount}
+          </dd>
+          {answer.providerLabel ? (
+            <>
+              <dt>Provider</dt>
+              <dd>{answer.providerLabel}</dd>
+            </>
+          ) : null}
           <dt>Filters</dt>
           <dd>{explanation.filters.join('; ') || 'None'}</dd>
-          <dt>Confidence</dt>
-          <dd>{Math.round(explanation.confidence * 100)}%</dd>
+          <dt>Evidence</dt>
+          <dd>{explanation.evidence ?? answer.evidence ?? 'Answered from the executed query'}</dd>
         </dl>
         {explanation.sqlPreview ? (
           <pre className="sql-preview">{explanation.sqlPreview}</pre>

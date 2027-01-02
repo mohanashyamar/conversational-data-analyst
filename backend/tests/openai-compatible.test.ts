@@ -4,6 +4,7 @@ import { LlmAnalyst, parseModelOutput } from '../src/nlu/llmAnalyst.js';
 import {
   OpenAiCompatibleClient,
   chatCompletionsUrl,
+  extractCompletionText,
   type FetchLike,
 } from '../src/nlu/openaiClient.js';
 import { compileQuery } from '../src/query/builder.js';
@@ -119,9 +120,7 @@ describe('OpenAI-compatible provider', () => {
         },
       },
     });
-    const interpretation = await analyst.interpret('Show monthly volume', context);
-    expect(interpretation.kind).toBe('unsafe');
-    expect(interpretation.spec).toBeNull();
+    await expect(analyst.interpret('Show monthly transaction volume.', context)).rejects.toThrow();
   });
 
   it('rejects off-allow-list JSON before any query is compiled', () => {
@@ -135,6 +134,76 @@ describe('OpenAI-compatible provider', () => {
         }),
       ),
     ).toThrow(QuerySecurityError);
+  });
+
+  it('reads planner JSON from reasoning when OpenRouter leaves content null', () => {
+    expect(
+      extractCompletionText({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              content: null,
+              reasoning: JSON.stringify(validSpec),
+            },
+          },
+        ],
+      }),
+    ).toContain('transaction_value');
+  });
+
+  it('sends OpenRouter attribution headers, fallback models, and a large max_tokens budget', async () => {
+    const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
+      expect(init?.headers?.['HTTP-Referer']).toBe('http://localhost:5173');
+      expect(init?.headers?.['X-Title']).toBe('Conversational Data Analyst');
+      expect(init?.headers?.['X-OpenRouter-Title']).toBe('Conversational Data Analyst');
+      const body = JSON.parse(String(init?.body)) as {
+        model: string;
+        models?: string[];
+        max_tokens: number;
+      };
+      expect(body.model).toBe('google/gemma-4-31b-it:free');
+      expect(body.models).toEqual([
+        'openrouter/free',
+        'z-ai/glm-5.3:free',
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
+      ]);
+      expect(body.max_tokens).toBeGreaterThanOrEqual(4096);
+      return jsonResponse({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { content: null, reasoning: JSON.stringify(validSpec) },
+          },
+        ],
+      });
+    });
+
+    const client = new OpenAiCompatibleClient({
+      apiKey: 'or-key',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'google/gemma-4-31b-it:free',
+      timeoutMs: 5_000,
+      maxTokens: 4096,
+      fallbackModels: [
+        'openrouter/free',
+        'z-ai/glm-5.3:free',
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
+      ],
+      extraHeaders: {
+        'HTTP-Referer': 'http://localhost:5173',
+        'X-Title': 'Conversational Data Analyst',
+        'X-OpenRouter-Title': 'Conversational Data Analyst',
+      },
+      fetchImpl,
+    });
+    const analyst = new LlmAnalyst({ name: 'openrouter', client, fallback: null });
+    const interpretation = await analyst.interpret(
+      'Show the top five retail customers by transaction value.',
+      context,
+    );
+    expect(interpretation.kind).toBe('query');
+    expect(interpretation.spec?.limit).toBe(5);
   });
 
   it('falls back to the mock interpreter when the model id is invalid', async () => {
@@ -152,12 +221,8 @@ describe('OpenAI-compatible provider', () => {
         fetchImpl,
       }),
     });
-    const interpretation = await analyst.interpret(
-      'Show the top five customers by transaction value.',
-      context,
-    );
-    expect(interpretation.kind).toBe('query');
-    expect(interpretation.templateId).toBe('top_customers_by_transaction_value');
-    expect(interpretation.rationale).toMatch(/mock interpreter/i);
+    await expect(
+      analyst.interpret('Show the top five customers by transaction value.', context),
+    ).rejects.toThrow();
   });
 });

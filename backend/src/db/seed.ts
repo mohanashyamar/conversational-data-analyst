@@ -363,8 +363,9 @@ function main(): void {
           status = 'approved';
         }
 
-        const decidedAt =
+        const rawDecided =
           status === 'pending' ? null : addDays(submittedAt, 1 + Math.floor(rng() * 12));
+        const decidedAt = rawDecided && rawDecided > '2026-12-31' ? '2026-12-31' : rawDecided;
         const rejectionReason = status === 'rejected' ? pick(rng, REJECTION_REASONS) : null;
         const name = applicantName(rng, segment);
 

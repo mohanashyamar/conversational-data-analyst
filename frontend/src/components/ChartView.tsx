@@ -13,7 +13,16 @@ import {
 import type { ChartSpec } from '@cda/shared';
 import { formatChartValue } from '../utils/format';
 
-const SERIES_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)'];
+const SERIES_COLORS = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  '#7c5cbf',
+  '#c47b2b',
+  '#2f7d6d',
+  '#b23a48',
+];
 
 interface ChartViewProps {
   chart: ChartSpec;

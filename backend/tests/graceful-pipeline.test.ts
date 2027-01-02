@@ -94,6 +94,9 @@ describe('graceful handling and LLM-first pipeline', () => {
     expect(() => validateReadOnlySql('DELETE FROM customers')).toThrow(QuerySecurityError);
     expect(() => validateReadOnlySql('SELECT name FROM payroll')).toThrow(QuerySecurityError);
     expect(validateReadOnlySql('SELECT name FROM branches')).toMatch(/LIMIT/);
+    expect(
+      validateReadOnlySql('SELECT COUNT(*) AS n FROM customers WHERE status = "Active" LIMIT 1'),
+    ).toMatch(/'Active'/);
   });
 
   it('shows an interpreted-as line and never leaks internal suggestion identifiers', async () => {

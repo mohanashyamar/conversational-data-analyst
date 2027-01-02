@@ -43,6 +43,25 @@ export function shapeMismatch(
   return null;
 }
 
+export function reshapeScalarCount(
+  question: string,
+  rows: Array<Record<string, string | number | null>>,
+): Array<Record<string, string | number | null>> | null {
+  if (inferResultShape(question, null) !== 'scalar' || rows.length <= 1) return null;
+  const numericKeys = Object.keys(rows[0] ?? {}).filter(
+    (key) => typeof rows[0]?.[key] === 'number',
+  );
+  if (numericKeys.length === 1) {
+    const key = numericKeys[0] ?? 'count';
+    const total = rows.reduce((sum, row) => sum + Number(row[key] ?? 0), 0);
+    return [{ [key]: total }];
+  }
+  if (numericKeys.length === 0 && /\bhow many\b|\bcount\b|\bnumber of\b/i.test(question)) {
+    return [{ count: rows.length }];
+  }
+  return null;
+}
+
 export function comparisonDifference(
   question: string,
   rows: Array<Record<string, string | number | null>>,

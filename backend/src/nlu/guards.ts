@@ -153,7 +153,7 @@ function uniquelyCloseToKnownPlace(token: string): boolean {
     'calcutta',
     ...BRANCH_CATALOG.flatMap((branch) => [branch.name.toLowerCase(), ...branch.aliases]),
   ];
-  const maxDistance = token.length >= 7 ? 2 : 1;
+  const maxDistance = 2;
   let best = maxDistance + 1;
   let ties = 0;
   for (const candidate of candidates) {

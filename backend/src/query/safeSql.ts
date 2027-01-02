@@ -10,14 +10,18 @@ import type { QueryRow } from './executor.js';
 
 const TABLE_PATTERN = /\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi;
 const CTE_PATTERN = /\b(?:with|,)\s+([a-z_][a-z0-9_]*)\s+as\s*\(/gi;
+const TABLE_ALIAS_PATTERN = /\b(?:from|join)\s+[a-z_][a-z0-9_]*(?:\s+as)?\s+([a-z_][a-z0-9_]*)/gi;
 
 const SQL_WORDS = new Set(
   `
-  select with as from join inner left right outer on where group by order having limit offset
+  select with as from join inner left right outer cross on where group by order having limit offset
   and or not in is null distinct count sum avg min max round cast case when then else end
-  asc desc between like exists union all over partition row_number rank
-  strftime julianday date datetime substr coalesce nullif abs ifnull
-  integer real text true false
+  asc desc between like glob exists union all over partition row_number rank dense_rank
+  strftime julianday date datetime time substr substring coalesce nullif abs ifnull
+  lower upper length trim ltrim rtrim replace instr printf typeof iif if
+  filter collate nocase binary rtrim ltrim nulls first last
+  integer real text true false current_date current_time current_timestamp
+  rows range unbounded preceding following exclude groups
   `
     .trim()
     .split(/\s+/),
@@ -31,13 +35,71 @@ function allowedIdentifiers(): Set<string> {
   return names;
 }
 
+function readQuoted(sql: string, start: number): { value: string; end: number } {
+  const quote = sql[start];
+  let value = '';
+  let index = start + 1;
+  while (index < sql.length) {
+    if (sql[index] === quote) {
+      if (sql[index + 1] === quote) {
+        value += quote;
+        index += 2;
+        continue;
+      }
+      return { value, end: index };
+    }
+    value += sql[index];
+    index += 1;
+  }
+  return { value, end: sql.length - 1 };
+}
+
+function normalizeQuotedSql(sql: string, allowed: Set<string>): string {
+  let output = '';
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index];
+    if (char !== "'" && char !== '"') {
+      output += char;
+      continue;
+    }
+    const quoted = readQuoted(sql, index);
+    const token = quoted.value.toLowerCase();
+    if (char === '"' && /^[a-z_][a-z0-9_]*$/.test(token) && allowed.has(token)) {
+      output += quoted.value;
+    } else {
+      output += `'${quoted.value.replace(/'/g, "''")}'`;
+    }
+    index = quoted.end;
+  }
+  return output;
+}
+
+function stripQuoted(sql: string): string {
+  let text = '';
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index];
+    if (char !== "'" && char !== '"') {
+      text += char;
+      continue;
+    }
+    const quoted = readQuoted(sql, index);
+    text += " '' ";
+    index = quoted.end;
+  }
+  return text;
+}
+
 export function validateReadOnlySql(sql: string): string {
-  const trimmed = sql.trim().replace(/;+\s*$/, '');
+  const incoming = sql.trim().replace(/;+\s*$/, '');
+  assertSelectOnly(incoming);
+  const allowed = allowedIdentifiers();
+  const trimmed = normalizeQuotedSql(incoming, allowed);
   assertSelectOnly(trimmed);
+  const text = stripQuoted(trimmed);
   const ctes = new Set(
-    [...trimmed.matchAll(CTE_PATTERN)].map((match) => match[1]?.toLowerCase() ?? ''),
+    [...text.matchAll(CTE_PATTERN)].map((match) => match[1]?.toLowerCase() ?? ''),
   );
-  const tables = [...trimmed.matchAll(TABLE_PATTERN)].map((match) => match[1]?.toLowerCase() ?? '');
+  const tables = [...text.matchAll(TABLE_PATTERN)].map((match) => match[1]?.toLowerCase() ?? '');
   if (tables.length === 0) {
     throw new QuerySecurityError('SQL must read from an allow-listed table.');
   }
@@ -47,16 +109,17 @@ export function validateReadOnlySql(sql: string): string {
     }
   }
 
-  const allowed = allowedIdentifiers();
   const aliases = new Set(
-    [...trimmed.matchAll(/\bas\s+([a-z_][a-z0-9_]*)/gi)].map(
-      (match) => match[1]?.toLowerCase() ?? '',
-    ),
+    [...text.matchAll(/\bas\s+([a-z_][a-z0-9_]*)/gi)].map((match) => match[1]?.toLowerCase() ?? ''),
   );
-  const withoutStrings = trimmed.replace(/'([^']|'')*'/g, "''");
-  for (const token of withoutStrings.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []) {
-    if (SQL_WORDS.has(token) || allowed.has(token) || aliases.has(token) || ctes.has(token))
+  for (const match of text.matchAll(TABLE_ALIAS_PATTERN)) {
+    const alias = match[1]?.toLowerCase() ?? '';
+    if (alias && !SQL_WORDS.has(alias)) aliases.add(alias);
+  }
+  for (const token of text.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []) {
+    if (SQL_WORDS.has(token) || allowed.has(token) || aliases.has(token) || ctes.has(token)) {
       continue;
+    }
     if (/^[a-z]$/.test(token)) continue;
     throw new QuerySecurityError(`Column or name "${token}" is not allow-listed.`);
   }

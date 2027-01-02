@@ -6,6 +6,10 @@ import { findUnknownPlace, questionGuardMessage } from '../src/nlu/guards.js';
 import { handleGracefully } from '../src/nlu/graceful.js';
 import { isClearlyNonEnglish } from '../src/nlu/language.js';
 import { shareMatchKeys, userAskedForShare } from '../src/nlu/shareIntent.js';
+import { extractEntities } from '../src/nlu/extract.js';
+import { reshapeScalarCount } from '../src/nlu/resultShape.js';
+import { validateReadOnlySql } from '../src/query/safeSql.js';
+import { executeReadOnlySql } from '../src/query/safeSql.js';
 import { toPercentPoints } from '../src/presentation/units.js';
 import { clearAnswerCache } from '../src/pipeline/answerQuestion.js';
 
@@ -81,6 +85,48 @@ describe('root-cause regressions', () => {
     const data = await ask('Сколько клиентов в Mumbai?');
     expect(data.status).not.toBe('answered');
     expect(data.answerText).toMatch(/I can only help in English right now/);
+  });
+
+  it('accepts safe aggregate SQL with quoted values and table aliases', () => {
+    const sql = validateReadOnlySql(
+      'SELECT applications.status, COUNT(*) AS n FROM onboarding_applications applications WHERE applications.status = "approved" GROUP BY applications.status',
+    );
+    expect(sql).toMatch(/LIMIT/);
+    expect(sql).toMatch(/'approved'/);
+    const rows = executeReadOnlySql(
+      'SELECT lower(city) AS city FROM branches WHERE region = "East"',
+    );
+    expect(rows).toHaveLength(1);
+    expect(() => validateReadOnlySql('SELECT salary FROM customers LIMIT 5')).toThrow(
+      /not allow-listed/,
+    );
+    expect(() => validateReadOnlySql('DELETE FROM customers')).toThrow();
+  });
+
+  it('reshapes a multi-row count into one scalar', () => {
+    expect(
+      reshapeScalarCount('How many dormant customers are there?', [
+        { customer_count: 1 },
+        { customer_count: 1 },
+        { customer_count: 1 },
+      ]),
+    ).toEqual([{ customer_count: 3 }]);
+  });
+
+  it('corrects a unique misspelt city and still rejects an unknown branch', async () => {
+    expect(extractEntities('How many customers are there in Kolka?').cities).toEqual(['Kolkata']);
+    const data = await ask('How many customers are there in Kolka?');
+    expect(data.status).toBe('answered');
+    expect(data.table.rows[0].customer_count).toBe(138);
+    const unknown = await ask('How many customers are booked at Pune MG Road branch?');
+    expect(unknown.status).not.toBe('answered');
+    expect(unknown.answerText).toMatch(/Pune MG Road/);
+  });
+
+  it('says when a branch breakdown has only one matching branch', async () => {
+    const data = await ask('How many customers are in the East region?');
+    expect(data.status).toBe('answered');
+    expect(data.answerText).toMatch(/Only one branch matched/);
   });
 
   it('still answers English questions with Indian names and lakh', async () => {

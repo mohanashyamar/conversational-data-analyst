@@ -15,7 +15,7 @@ import {
   looksLikeWriteRequest,
   questionGuardMessage,
 } from '../nlu/guards.js';
-import { looksLikeSql } from '../nlu/extract.js';
+import { extractEntities, looksLikeSql } from '../nlu/extract.js';
 import {
   ENGLISH_ONLY_EXAMPLES,
   englishOnlyReply,
@@ -28,7 +28,12 @@ import {
   shareMatchKeys,
   userAskedForShare,
 } from '../nlu/shareIntent.js';
-import { comparisonDifference, inferResultShape, shapeMismatch } from '../nlu/resultShape.js';
+import {
+  comparisonDifference,
+  inferResultShape,
+  reshapeScalarCount,
+  shapeMismatch,
+} from '../nlu/resultShape.js';
 import {
   numericColumnsNeedUnits,
   resolveColumnUnit,
@@ -60,6 +65,14 @@ function currentAnalyst() {
     cache.clear();
   }
   return analyst;
+}
+
+function plannerQuestion(question: string): string {
+  const cities = extractEntities(question).cities;
+  if (cities.length !== 1) return question;
+  const city = cities[0];
+  if (!city || question.toLowerCase().includes(city.toLowerCase())) return question;
+  return `${question}\nThe place spelling uniquely matches the city ${city}. Use that city. Do not treat it as an unknown place.`;
 }
 
 function cacheKey(question: string, history: ConversationTurn[]): string {
@@ -298,7 +311,9 @@ export async function answerQuestion(
     planned ??
     (await Promise.race([
       currentAnalyst().interpret(
-        effective,
+        analystName === 'stub-llm' || analystName === 'mock' || analystName === 'failing-llm'
+          ? effective
+          : plannerQuestion(effective),
         {
           knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
           knownCities: [...CITY_CATALOG],
@@ -362,7 +377,7 @@ export async function answerQuestion(
       /\bpercentage change\b|\bpercent change\b/.test(effective))
   ) {
     interpretation = await currentAnalyst().interpret(
-      `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure. Percentage change must be percent points: ((new - old) / old) * 100, and each numeric column must declare its unit.`,
+      `${analystName === 'stub-llm' ? effective : plannerQuestion(effective)}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure. Percentage change must be percent points: ((new - old) / old) * 100, and each numeric column must declare its unit.`,
       {
         knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
         knownCities: [...CITY_CATALOG],
@@ -415,6 +430,8 @@ export async function answerQuestion(
   try {
     if (interpretation.sql && !interpretation.spec) {
       let rows = executeReadOnlySql(interpretation.sql);
+      const reshaped = reshapeScalarCount(effective, rows);
+      if (reshaped) rows = reshaped;
       const reviewer = currentAnalyst();
       const sqlNeedsReview =
         rows.length === 0 ||
@@ -431,6 +448,8 @@ export async function answerQuestion(
         if (repaired?.sql) {
           interpretation = { ...interpretation, sql: repaired.sql };
           rows = executeReadOnlySql(repaired.sql);
+          const repairedShape = reshapeScalarCount(effective, rows);
+          if (repairedShape) rows = repairedShape;
         } else if (repaired?.spec) {
           interpretation = { ...interpretation, spec: repaired.spec };
           delete interpretation.sql;
@@ -469,14 +488,24 @@ export async function answerQuestion(
           rows,
           interpretation.resultShape ?? inferResultShape(effective, null),
         );
-        if (missingUnits.length > 0 || shapeProblem) {
+        if (shapeProblem) {
+          const recovered = reshapeScalarCount(effective, rows);
+          if (recovered) rows = recovered;
+        }
+        const shapeStillWrong = shapeMismatch(
+          effective,
+          null,
+          rows,
+          interpretation.resultShape ?? inferResultShape(effective, null),
+        );
+        if (missingUnits.length > 0 || shapeStillWrong) {
           const answer = presentNonQuery({
             question,
             status: 'unsupported',
             message:
               missingUnits.length > 0
                 ? `I could not tell the units for ${missingUnits.join(', ')}, so I am not showing a number.`
-                : (shapeProblem ?? 'The result did not answer the question.'),
+                : (shapeStillWrong ?? 'The result did not answer the question.'),
             suggestions: interpretation.suggestions,
             confidence: 0,
             ...providerFields,
@@ -562,7 +591,7 @@ export async function answerQuestion(
     const missingEntities = namedEntitiesMissing(effective, interpretation.spec);
     if (missingEntities.length > 0 && analystName !== 'mock' && analystName !== 'stub-llm') {
       interpretation = await currentAnalyst().interpret(
-        `${effective}\nThe previous plan omitted these named entities: ${missingEntities.join(', ')}. Return the complete resolved query, including every entity named in the current message unless the message removes it.`,
+        `${analystName === 'stub-llm' ? effective : plannerQuestion(effective)}\nThe previous plan omitted these named entities: ${missingEntities.join(', ')}. Return the complete resolved query, including every entity named in the current message unless the message removes it.`,
         {
           knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
           knownCities: [...CITY_CATALOG],
@@ -740,8 +769,11 @@ export async function answerQuestion(
             : formatNumber(raw);
         return `${String(row.branch)}: ${formatted}`;
       });
-      if (parts.length > 0)
+      if (parts.length === 1) {
+        answer.answerText = `${answer.answerText} Only one branch matched. By branch: ${parts[0]}.`;
+      } else if (parts.length > 1) {
         answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
+      }
     }
 
     if (

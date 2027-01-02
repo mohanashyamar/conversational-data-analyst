@@ -240,6 +240,7 @@ export function expandSynonyms(text: string): string {
     .replace(/\binflows?\b|\boutflows?\b/g, 'transaction value')
     .replace(/\bportfolio\b/g, 'customers')
     .replace(/\bhydrabad\b/g, 'hyderabad')
+    .replace(/\bbanglore\b/g, 'bangalore')
     .replace(/\bbrach\b/g, 'branch')
     .replace(/\btransaktons?\b/g, 'transactions')
     .replace(/\bavrage\b/g, 'average')

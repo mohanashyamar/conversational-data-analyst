@@ -16,7 +16,26 @@ import {
   questionGuardMessage,
 } from '../nlu/guards.js';
 import { looksLikeSql } from '../nlu/extract.js';
-import { ENGLISH_ONLY_EXAMPLES, englishOnlyReply, isClearlyNonEnglish } from '../nlu/language.js';
+import {
+  ENGLISH_ONLY_EXAMPLES,
+  englishOnlyReply,
+  isClearlyNonEnglish,
+  modelSaysNonEnglish,
+} from '../nlu/language.js';
+import {
+  describeSharePopulation,
+  isAdditiveMeasure,
+  shareMatchKeys,
+  userAskedForShare,
+} from '../nlu/shareIntent.js';
+import { comparisonDifference, inferResultShape, shapeMismatch } from '../nlu/resultShape.js';
+import {
+  numericColumnsNeedUnits,
+  resolveColumnUnit,
+  toPercentPoints,
+  unitFromMeasure,
+  type DeclaredOutput,
+} from '../presentation/units.js';
 import { intentMismatch, structuralMismatch } from '../nlu/selfCheck.js';
 import { contradictoryFilters } from '../nlu/contradiction.js';
 import { contextFromSpec, namedEntitiesMissing, previousContext } from '../nlu/followUp.js';
@@ -96,9 +115,21 @@ export function isRatioColumn(key: string): boolean {
   );
 }
 
-function formatSqlValue(key: string, value: string | number | null): string {
+function formatSqlValue(
+  key: string,
+  value: string | number | null,
+  declared: DeclaredOutput[] = [],
+): string {
   if (value === null) return '—';
   if (typeof value !== 'number') return String(value);
+  const unit = resolveColumnUnit(key, declared);
+  if (unit === 'currency') return formatCurrency(value);
+  if (unit === 'percent' || unit === 'ratio') {
+    const points = toPercentPoints(value, unit);
+    return points === null ? formatNumber(value) : `${points.toFixed(2)}%`;
+  }
+  if (unit === 'days') return `${formatNumber(value)} days`;
+  if (unit === 'count') return formatNumber(value);
   const tokens = columnTokens(key);
   if (
     tokens.some((token) => ['value', 'amount', 'avg', 'average'].includes(token)) &&
@@ -110,54 +141,67 @@ function formatSqlValue(key: string, value: string | number | null): string {
   return formatNumber(value);
 }
 
-function sqlAnswerText(rows: Array<Record<string, string | number | null>>): string {
+function sqlAnswerText(
+  rows: Array<Record<string, string | number | null>>,
+  declared: DeclaredOutput[] = [],
+): string {
   if (rows.length === 0) return 'No matching records were found.';
   if (rows.length === 1) {
     const entries = Object.entries(rows[0] ?? {});
     if (entries.length === 1) {
       const [key, value] = entries[0] ?? ['result', null];
       const label = humanLabel(String(key)).toLowerCase();
-      if (
-        typeof value === 'number' &&
-        /count|customers|transactions|applications/.test(String(key))
-      ) {
-        return `There are ${formatNumber(value)} ${label.replace(/ count$/, '')}.`;
+      if (typeof value === 'number' && resolveColumnUnit(String(key), declared) === 'count') {
+        const noun = label.replace(/ count$/, '');
+        return `There ${value === 1 ? 'is' : 'are'} ${formatNumber(value)} ${noun}.`;
       }
-      return `${humanLabel(String(key))} is ${formatSqlValue(String(key), value)}.`;
+      return `${humanLabel(String(key))} is ${formatSqlValue(String(key), value, declared)}.`;
     }
     return entries
-      .map(([key, value]) => `${humanLabel(key)} is ${formatSqlValue(key, value)}`)
+      .map(([key, value]) => `${humanLabel(key)} is ${formatSqlValue(key, value, declared)}`)
       .join('. ')
       .concat('.');
   }
-  const first = rows[0] ?? {};
-  const labelKey = Object.keys(first).find((key) => typeof first[key] === 'string');
-  const valueKey = Object.keys(first).find((key) => typeof first[key] === 'number');
-  if (labelKey && valueKey) {
-    const parts = rows.map(
-      (row) => `${String(row[labelKey])}: ${formatSqlValue(valueKey, row[valueKey] ?? null)}`,
-    );
-    return `${parts.join('. ')}.`;
-  }
-  return `The result lists ${rows.length} rows.`;
+  return rows
+    .map((row) =>
+      Object.entries(row)
+        .map(([key, value]) => `${humanLabel(key)}: ${formatSqlValue(key, value, declared)}`)
+        .join(', '),
+    )
+    .join('. ')
+    .concat('.');
 }
 
-function sqlTable(rows: Array<Record<string, string | number | null>>) {
+function sqlTable(
+  rows: Array<Record<string, string | number | null>>,
+  declared: DeclaredOutput[] = [],
+) {
   const columns = Object.keys(rows[0] ?? { result: null });
   return {
-    columns: columns.map((key) => ({
-      key,
-      label: humanLabel(key),
-      format: (columnTokens(key).some((token) => ['value', 'amount'].includes(token)) &&
-      !columnTokens(key).includes('count')
-        ? 'currency'
-        : isRatioColumn(key)
-          ? 'percent'
-          : typeof rows[0]?.[key] === 'number'
-            ? 'number'
-            : 'text') as 'currency' | 'percent' | 'number' | 'text',
-    })),
-    rows,
+    columns: columns.map((key) => {
+      const unit = resolveColumnUnit(key, declared);
+      const format =
+        unit === 'currency'
+          ? 'currency'
+          : unit === 'percent' || unit === 'ratio'
+            ? 'percent'
+            : typeof rows[0]?.[key] === 'number'
+              ? 'number'
+              : 'text';
+      return {
+        key,
+        label: humanLabel(key),
+        format: format as 'currency' | 'percent' | 'number' | 'text',
+      };
+    }),
+    rows: rows.map((row) => {
+      const next = { ...row };
+      for (const [key, value] of Object.entries(row)) {
+        const unit = resolveColumnUnit(key, declared);
+        if (typeof value === 'number' && unit === 'ratio') next[key] = value * 100;
+      }
+      return next;
+    }),
   };
 }
 
@@ -278,6 +322,20 @@ export async function answerQuestion(
     ...(interpretation.providerLabel ? { providerLabel: interpretation.providerLabel } : {}),
   };
 
+  if (modelSaysNonEnglish(interpretation.language)) {
+    const answer = presentNonQuery({
+      question,
+      status: 'unsupported',
+      message: englishOnlyReply(),
+      suggestions: [...ENGLISH_ONLY_EXAMPLES],
+      confidence: 1,
+      ...providerFields,
+      interpretedAs: 'Interpreted as: the question needs to be asked in English',
+    });
+    cache.set(key, answer);
+    return { answer, cached: false };
+  }
+
   if (interpretation.kind === 'clarify') {
     const answer = presentNonQuery({
       question,
@@ -304,7 +362,7 @@ export async function answerQuestion(
       /\bpercentage change\b|\bpercent change\b/.test(effective))
   ) {
     interpretation = await currentAnalyst().interpret(
-      `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure, including percentage change as (new - old) / old.`,
+      `${effective}\nThis is an ordinary analytics question, not a safety issue. Answer every part. If the typed plan cannot express it, return one read-only SELECT that returns every requested figure. Percentage change must be percent points: ((new - old) / old) * 100, and each numeric column must declare its unit.`,
       {
         knownBranches: BRANCH_CATALOG.map((branch) => branch.name),
         knownCities: [...CITY_CATALOG],
@@ -379,11 +437,70 @@ export async function answerQuestion(
         }
       }
       if (interpretation.sql && !interpretation.spec) {
-        const table = sqlTable(rows);
+        const declared = [...(interpretation.outputs ?? [])];
+        const numericNames = Object.entries(rows[0] ?? {})
+          .filter(([, value]) => typeof value === 'number')
+          .map(([name]) => name);
+        if (
+          declared.length === 0 &&
+          numericNames.length === 1 &&
+          /\bhow many\b|\bcount\b|\bnumber of\b/i.test(effective)
+        ) {
+          declared.push({ name: numericNames[0] ?? 'result', unit: 'count' });
+        }
+        const ambiguousPercent = rows.some((row) =>
+          Object.entries(row).some(([name, value]) => {
+            const unit = resolveColumnUnit(name, declared);
+            return (
+              typeof value === 'number' &&
+              unit === 'percent' &&
+              Math.abs(value) > 0 &&
+              Math.abs(value) <= 1 &&
+              !declared.some((item) => item.name === name)
+            );
+          }),
+        );
+        const missingUnits = ambiguousPercent
+          ? numericNames
+          : numericColumnsNeedUnits(rows, declared);
+        const shapeProblem = shapeMismatch(
+          effective,
+          null,
+          rows,
+          interpretation.resultShape ?? inferResultShape(effective, null),
+        );
+        if (missingUnits.length > 0 || shapeProblem) {
+          const answer = presentNonQuery({
+            question,
+            status: 'unsupported',
+            message:
+              missingUnits.length > 0
+                ? `I could not tell the units for ${missingUnits.join(', ')}, so I am not showing a number.`
+                : (shapeProblem ?? 'The result did not answer the question.'),
+            suggestions: interpretation.suggestions,
+            confidence: 0,
+            ...providerFields,
+            interpretedAs: interpretLine({
+              blocked:
+                missingUnits.length > 0 ? 'units were unclear' : 'result shape did not match',
+              notes: graceful.notes,
+            }),
+          });
+          cache.set(key, answer);
+          return { answer, cached: false };
+        }
+        const difference = comparisonDifference(effective, rows);
+        const table = sqlTable(rows, declared);
+        const differenceText = difference
+          ? ` The difference between ${difference.leftLabel} and ${difference.rightLabel} is ${formatNumber(difference.difference)}.`
+          : '';
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
-          answerText: withNotes(sqlAnswerText(rows), graceful.notes),
+          answerText: withNotes(
+            `${sqlAnswerText(rows, declared)}${differenceText}`,
+            graceful.notes,
+          ),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
           table,
@@ -475,7 +592,43 @@ export async function answerQuestion(
       cache.set(key, answer);
       return { answer, cached: false };
     }
+    if (
+      interpretation.spec.shareOf &&
+      !userAskedForShare(`${history.at(-1)?.question ?? ''} ${effective}`) &&
+      interpretation.shareRequested !== true
+    ) {
+      const { shareOf: _shareOf, ...withoutShare } = interpretation.spec;
+      interpretation = { ...interpretation, spec: withoutShare };
+    }
+    if (
+      interpretation.spec?.shareOf &&
+      interpretation.spec.measures.some((measure) => !isAdditiveMeasure(measure))
+    ) {
+      const { shareOf: _shareOf, ...withoutShare } = interpretation.spec;
+      interpretation = { ...interpretation, spec: withoutShare };
+    }
+    if (!interpretation.spec) {
+      throw new QuerySecurityError('The plan did not include a query specification.');
+    }
     let executed = await executeSpec(interpretation.spec);
+    const typedShapeProblem = shapeMismatch(
+      effective,
+      executed.executable,
+      executed.rows,
+      interpretation.resultShape,
+    );
+    if (
+      typedShapeProblem &&
+      executed.executable.dimensions.length > 0 &&
+      inferResultShape(effective, executed.executable) === 'scalar'
+    ) {
+      const scalarSpec = { ...executed.executable, dimensions: [] };
+      const repaired = await executeSpec(scalarSpec);
+      if (!shapeMismatch(effective, repaired.executable, repaired.rows, 'scalar')) {
+        interpretation = { ...interpretation, spec: scalarSpec };
+        executed = repaired;
+      }
+    }
     const prior = history.at(-1)?.question ?? '';
     let mismatch = intentMismatch(`${prior} ${effective}`, executed.executable, executed.rows);
     if (mismatch) {
@@ -503,11 +656,14 @@ export async function answerQuestion(
       } else if (repaired?.sql) {
         const repairedRows = executeReadOnlySql(repaired.sql);
         interpretation = { ...interpretation, sql: repaired.sql, spec: null };
-        const table = sqlTable(repairedRows);
+        const table = sqlTable(repairedRows, interpretation.outputs ?? []);
         const answer: AnalystAnswer = {
           status: 'answered',
           question,
-          answerText: withNotes(sqlAnswerText(repairedRows), graceful.notes),
+          answerText: withNotes(
+            sqlAnswerText(repairedRows, interpretation.outputs ?? []),
+            graceful.notes,
+          ),
           presentations: ['table', 'text'],
           defaultPresentation: 'table',
           table,
@@ -639,13 +795,23 @@ export async function answerQuestion(
       answer.answerText = `There were ${formatted} in total. ${answer.answerText}`;
     }
 
-    if (executable.shareOf) {
+    const difference = comparisonDifference(effective, executed.rows);
+    if (difference && !/\bdifference\b/i.test(answer.answerText)) {
+      const unit = unitFromMeasure(executable.measures[0] ?? '');
+      const formatted =
+        unit === 'currency'
+          ? formatCurrency(difference.difference)
+          : formatNumber(difference.difference);
+      answer.answerText = `${answer.answerText} The difference between ${difference.leftLabel} and ${difference.rightLabel} is ${formatted}.`;
+    }
+
+    if (executable.shareOf && userAskedForShare(effective)) {
       const measure = executable.measures[0] ?? '';
-      const groupDims = executable.dimensions;
+      const matchKeys = shareMatchKeys(executable);
       const shareRows = executeCompiledQuery(
         compileQuery({
           dataset: executable.dataset,
-          dimensions: groupDims,
+          dimensions: executable.dimensions,
           measures: executable.measures,
           filters: executable.shareOf.filters,
           ...(executable.dateField ? { dateField: executable.dateField } : {}),
@@ -654,28 +820,37 @@ export async function answerQuestion(
       const shareParts = executed.rows.map((row) => {
         const part = Number(row[measure] ?? 0);
         const match = shareRows.find((candidate) =>
-          groupDims.every(
-            (dimension) => String(candidate[dimension] ?? '') === String(row[dimension] ?? ''),
-          ),
+          matchKeys.every((key) => String(candidate[key] ?? '') === String(row[key] ?? '')),
         );
         const whole = Number(
-          match?.[measure] ?? (groupDims.length === 0 ? shareRows[0]?.[measure] : 0) ?? 0,
+          match?.[measure] ??
+            (executable.dimensions.length === 0 ? shareRows[0]?.[measure] : 0) ??
+            0,
         );
         const percent = whole > 0 ? (part / whole) * 100 : 0;
-        const label = groupDims
-          .map((dimension) => String(row[dimension] ?? ''))
+        const label = matchKeys
+          .map((key) => String(row[key] ?? ''))
           .filter(Boolean)
           .join(' ');
         return { label, part, whole, percent };
       });
-      const spoken = shareParts
-        .filter((item) => item.whole > 0)
-        .map((item) =>
-          item.label
-            ? `${item.label}: ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%)`
-            : `That is ${item.part} of ${item.whole} (${item.percent.toFixed(2)}%).`,
-        );
-      if (spoken.length > 0) answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;
+      const invalid = shareParts.some((item) => item.whole > 0 && item.part > item.whole + 1e-6);
+      if (invalid) {
+        answer.answerText = `${answer.answerText} I did not show a share because the numerator was larger than its denominator.`;
+      } else {
+        const formatShare = (value: number) =>
+          unitFromMeasure(measure) === 'currency' ? formatCurrency(value) : formatNumber(value);
+        const spoken = shareParts
+          .filter((item) => item.whole > 0)
+          .map((item) =>
+            item.label
+              ? `${item.label}: ${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%)`
+              : `That is ${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%).`,
+          );
+        if (spoken.length > 0) {
+          answer.answerText = `${answer.answerText} Share of ${describeSharePopulation(executable)}: ${spoken.join(' ')}`;
+        }
+      }
     }
 
     answer.spec = executable;

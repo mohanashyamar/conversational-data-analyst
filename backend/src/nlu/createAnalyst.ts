@@ -34,7 +34,7 @@ function runtimeFor(provider: ConfiguredProvider): ProviderRuntime | null {
           : config.llmBaseUrl,
       model: config.llmModel,
       timeoutMs: config.llmTimeoutMs,
-      maxTokens: config.llmMaxTokens,
+      maxTokens: provider === 'groq' ? Math.min(config.llmMaxTokens, 800) : config.llmMaxTokens,
     };
   }
   if (provider === 'gemini') {

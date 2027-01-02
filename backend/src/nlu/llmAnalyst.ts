@@ -16,6 +16,7 @@ import {
   buildSelfCheckPrompt,
 } from './prompts.js';
 import { validateReadOnlySql } from '../query/safeSql.js';
+import { parseDeclaredOutputs } from '../presentation/units.js';
 import { closestSuggestions } from './suggestions.js';
 import {
   AnalystProviderError,
@@ -563,11 +564,51 @@ export function parseModelInterpretation(payload: unknown, question = ''): Inter
       (item): item is string => typeof item === 'string',
     );
   }
+  if (typeof record.language === 'string') interpretation.language = record.language;
+  if (
+    record.resultShape === 'scalar' ||
+    record.resultShape === 'ranking' ||
+    record.resultShape === 'grouped' ||
+    record.resultShape === 'comparison' ||
+    record.resultShape === 'list'
+  ) {
+    interpretation.resultShape = record.resultShape;
+  }
+  const outputs = parseDeclaredOutputs(record.outputs);
+  if (outputs.length > 0) interpretation.outputs = outputs;
+  if (typeof record.shareRequested === 'boolean')
+    interpretation.shareRequested = record.shareRequested;
+  return interpretation;
+}
+
+function attachPlanMetadata(interpretation: Interpretation, raw: string): Interpretation {
+  try {
+    const payload = extractJsonObject(raw);
+    if (typeof payload !== 'object' || payload === null) return interpretation;
+    const record = payload as Record<string, unknown>;
+    if (typeof record.language === 'string') interpretation.language = record.language;
+    if (
+      record.resultShape === 'scalar' ||
+      record.resultShape === 'ranking' ||
+      record.resultShape === 'grouped' ||
+      record.resultShape === 'comparison' ||
+      record.resultShape === 'list'
+    ) {
+      interpretation.resultShape = record.resultShape;
+    }
+    const outputs = parseDeclaredOutputs(record.outputs);
+    if (outputs.length > 0) interpretation.outputs = outputs;
+    if (typeof record.shareRequested === 'boolean') {
+      interpretation.shareRequested = record.shareRequested;
+    }
+  } catch {
+    return interpretation;
+  }
   return interpretation;
 }
 
 export function parseModelOutput(raw: string, question = ''): Interpretation {
-  return parseModelInterpretation(extractJsonObject(raw), question);
+  return attachPlanMetadata(parseModelInterpretation(extractJsonObject(raw), question), raw);
 }
 
 export class LlmAnalyst implements Analyst {

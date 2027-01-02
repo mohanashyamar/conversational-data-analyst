@@ -26,6 +26,7 @@ function analystFor(model: RegisteredModel, deadline: number): LlmAnalyst {
     baseUrl: model.baseUrl,
     model: model.model,
     timeoutMs: Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1_000, deadline - Date.now())),
+    maxTokens: model.provider === 'groq' ? 800 : 2048,
     fallback: null,
     ...(model.extraHeaders ? { extraHeaders: model.extraHeaders } : {}),
   });

@@ -181,11 +181,6 @@ function branchCandidates(): Array<{ alias: string; canonical: string }> {
   return items;
 }
 
-function replaceToken(question: string, from: string, to: string): string {
-  const pattern = new RegExp(`\\b${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'ig');
-  return question.replace(pattern, to);
-}
-
 function lastDay(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
@@ -251,7 +246,7 @@ function outOfRangeYear(question: string): string | null {
 
 function rewriteEntities(question: string): { question: string; notes: string[] } {
   const notes: string[] = [];
-  let next = question;
+  const next = question;
   const tokens = normalizeQuestion(question).split(/\s+/).filter(Boolean);
   const cities = cityCandidates();
   const branches = branchCandidates();
@@ -286,35 +281,16 @@ function rewriteEntities(question: string): { question: string; notes: string[] 
     }
     const city = closestUnique(token, cities);
     if (city && city.alias !== token) {
-      next = replaceToken(next, token, city.canonical);
       notes.push(`I took ${token} to mean ${city.canonical}.`);
       continue;
     }
     const branch = closestUnique(token, branches);
     if (branch && branch.alias !== token && token.length >= 5) {
-      next = replaceToken(next, token, branch.canonical);
       notes.push(`I took ${token} to mean ${branch.canonical}.`);
     }
   }
 
-  const branchPhrase = next.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+(?:branch|office)\b/);
-  if (branchPhrase?.[1]) {
-    const phrase = branchPhrase[1];
-    const knownBranch = BRANCH_CATALOG.some(
-      (branch) =>
-        branch.name.toLowerCase() === phrase.toLowerCase() ||
-        (branch.aliases as readonly string[]).includes(phrase.toLowerCase()),
-    );
-    if (!knownBranch) {
-      const close = closestUnique(phrase.toLowerCase(), branches);
-      if (close) {
-        next = next.replace(phrase, close.canonical);
-        notes.push(`I took ${phrase} to mean ${close.canonical}.`);
-      }
-    }
-  }
-
-  return { question: next, notes };
+  return { question: next, notes: [...new Set(notes)] };
 }
 
 function unknownNamedPlace(question: string): string | null {
@@ -382,13 +358,17 @@ export function interpretLine(parts: {
 }): string {
   if (parts.blocked) return `Interpreted as: ${parts.blocked}`;
   const bits = [
-    parts.dataset,
-    parts.measures?.length ? `measure ${parts.measures.join(', ')}` : null,
-    parts.dateField ? `date column ${parts.dateField}` : null,
-    parts.period ? `period ${parts.period}` : null,
-    parts.filters?.length ? `filters ${parts.filters.join('; ')}` : 'no extra filters',
-    ...(parts.notes ?? []),
-  ].filter(Boolean);
+    ...new Set(
+      [
+        parts.dataset,
+        parts.measures?.length ? `measure ${parts.measures.join(', ')}` : null,
+        parts.dateField ? `date column ${parts.dateField}` : null,
+        parts.period ? `period ${parts.period}` : null,
+        parts.filters?.length ? `filters ${parts.filters.join('; ')}` : 'no extra filters',
+        ...(parts.notes ?? []),
+      ].filter((item): item is string => Boolean(item)),
+    ),
+  ];
   return `Interpreted as: ${bits.join(' · ')}`;
 }
 
@@ -610,15 +590,21 @@ export function handleGracefully(
         branch.name.toLowerCase() === phrase.toLowerCase() ||
         (branch.aliases as readonly string[]).includes(phrase.toLowerCase()),
     );
-    const close = closestUnique(phrase.toLowerCase(), branchCandidates());
-    if (!knownBranch && !close) {
+    if (!knownBranch) {
+      const close = closestUnique(phrase.toLowerCase(), branchCandidates());
+      const nearby = close
+        ? ` The closest branch name is ${close.canonical}.`
+        : ` Valid branches are ${VALID_BRANCHES}.`;
       return {
         question: effective,
         notes,
         block: {
           status: 'unsupported',
-          message: `I do not have a branch named “${phrase}”. Valid branches are ${VALID_BRANCHES}.`,
-          suggestions: ['List all branches.', 'How many customers are booked at branches in Pune?'],
+          message: `I do not have a branch named “${phrase}”.${nearby}`,
+          suggestions: [
+            close ? `How many customers are booked at ${close.canonical}?` : 'List all branches.',
+            'How many customers are booked at branches in Pune?',
+          ],
           interpretedAs: interpretLine({ blocked: `unknown branch ${phrase}` }),
         },
       };

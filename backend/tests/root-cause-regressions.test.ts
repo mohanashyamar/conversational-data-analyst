@@ -14,7 +14,8 @@ import {
 import { validateQuerySpec } from '../src/query/validateSpec.js';
 import { QuerySecurityError } from '../src/security/allowlist.js';
 import { extractEntities } from '../src/nlu/extract.js';
-import { reshapeScalarCount } from '../src/nlu/resultShape.js';
+import { expectedResultShape, reshapeScalarCount, shapeMismatch } from '../src/nlu/resultShape.js';
+import { plainInterpretation } from '../src/presentation/presenter.js';
 import { validateReadOnlySql } from '../src/query/safeSql.js';
 import { executeReadOnlySql } from '../src/query/safeSql.js';
 import { toPercentPoints } from '../src/presentation/units.js';
@@ -110,14 +111,45 @@ describe('root-cause regressions', () => {
     expect(() => validateReadOnlySql('DELETE FROM customers')).toThrow();
   });
 
-  it('reshapes a multi-row count into one scalar', () => {
+  it('does not sum a ranked grouped result into one total', () => {
+    const rows = [
+      { weekday: 'Monday', transaction_count: 20 },
+      { weekday: 'Tuesday', transaction_count: 18 },
+    ];
     expect(
-      reshapeScalarCount('How many dormant customers are there?', [
-        { customer_count: 1 },
-        { customer_count: 1 },
-        { customer_count: 1 },
+      expectedResultShape('Which weekday had the most transactions?', null, rows, 'ranking'),
+    ).toBe('ranking');
+    expect(reshapeScalarCount('Which weekday had the most transactions?', rows)).toBeNull();
+    expect(
+      shapeMismatch('Which weekday had the most transactions?', null, rows, 'ranking'),
+    ).toBeNull();
+  });
+
+  it('treats a one-row count as a scalar and does not add non-additive rates', () => {
+    expect(
+      shapeMismatch('How many customers are there?', null, [{ customer_count: 12 }], 'scalar'),
+    ).toBeNull();
+    expect(
+      reshapeScalarCount('What is the rejection rate by branch?', [
+        { branch: 'Pune FC Road', rejection_rate: 10 },
+        { branch: 'Mumbai Fort', rejection_rate: 20 },
       ]),
-    ).toEqual([{ customer_count: 3 }]);
+    ).toBeNull();
+  });
+
+  it('describes CTE SQL and typed filters in plain language', () => {
+    const interpretation = plainInterpretation({
+      dataset: 'transactions',
+      dimensions: [],
+      measures: ['transaction_count'],
+      filters: [{ field: 'amount', op: 'lt', value: 200000 }],
+    });
+    expect(interpretation).toMatch(/amount at most 200000/);
+    expect(interpretation).not.toMatch(/submission dates|decision dates/);
+    const data = executeReadOnlySql(
+      'WITH monthly AS (SELECT COUNT(*) AS n FROM transactions) SELECT n FROM monthly',
+    );
+    expect(data[0]?.n).toBeGreaterThan(0);
   });
 
   it('corrects a unique misspelt city and still rejects an unknown branch', async () => {
@@ -209,7 +241,7 @@ describe('root-cause regressions', () => {
       filters: [{ field: 'city', op: 'eq', value: 'Pune' }],
       shareOf: { filters: [{ field: 'city', op: 'eq', value: 'Pune' }] },
     });
-    expect(text).toBe('records in Pune');
+    expect(text).toBe('customers in Pune');
     expect(text).not.toMatch(/\beq\b/);
   });
 

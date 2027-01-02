@@ -87,6 +87,15 @@ const OP_LABEL: Record<string, string> = {
 export function plainFilter(filter: { field: string; op: string; value: unknown }): string {
   const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
   const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
+  if (filter.field === 'amount') {
+    const relation =
+      filter.op === 'lt' || filter.op === 'lte'
+        ? 'at most'
+        : filter.op === 'gt' || filter.op === 'gte'
+          ? 'at least'
+          : 'of';
+    return `amount ${relation} ${value}`;
+  }
   return `${FIELD_LABEL[filter.field] ?? filter.field} ${OP_LABEL[filter.op] ?? filter.op} ${value}`;
 }
 
@@ -109,13 +118,28 @@ export function describeSharePopulation(spec: QuerySpec): string {
     if (spec.dataset === 'transactions') return 'all transactions in the dataset';
     return 'all matching records in the dataset';
   }
-  return filters
-    .map((filter) => {
-      const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
-      const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
-      if (filter.field === 'branch') return `customers at ${value}`;
-      if (filter.field === 'city') return `records in ${value}`;
-      return plainFilter(filter);
-    })
-    .join(', ');
+  const noun =
+    spec.dataset === 'customers'
+      ? 'customers'
+      : spec.dataset === 'onboarding'
+        ? 'applications'
+        : spec.dataset === 'transactions'
+          ? 'transactions'
+          : 'records';
+  const adjectives: string[] = [];
+  const places: string[] = [];
+  for (const filter of filters) {
+    const raw = Array.isArray(filter.value) ? filter.value : [filter.value];
+    const value = raw.map((item) => readableFilterValue(filter.field, item)).join(' and ');
+    if (filter.field === 'segment' || filter.field === 'status') adjectives.push(value);
+    else if (filter.field === 'branch') places.push(`at ${value}`);
+    else if (filter.field === 'city' || filter.field === 'region') places.push(`in ${value}`);
+    else if (filter.field === 'channel') places.push(`through the ${value} channel`);
+    else if (filter.field === 'date' && (filter.op === 'gte' || filter.op === 'gt')) {
+      places.push(`from ${value}`);
+    } else if (filter.field === 'date' && (filter.op === 'lte' || filter.op === 'lt')) {
+      places.push(`through ${value}`);
+    } else places.push(plainFilter(filter));
+  }
+  return [...adjectives, noun, ...places].join(' ').replace(/\s+/g, ' ').trim();
 }

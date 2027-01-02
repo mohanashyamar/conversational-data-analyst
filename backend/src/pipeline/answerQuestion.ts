@@ -31,8 +31,8 @@ import {
 } from '../nlu/shareIntent.js';
 import {
   comparisonDifference,
+  expectedResultShape,
   inferResultShape,
-  reshapeScalarCount,
   shapeMismatch,
 } from '../nlu/resultShape.js';
 import {
@@ -156,23 +156,48 @@ function formatSqlValue(
 }
 
 function readableSqlLabel(key: string): string {
-  const tokens = columnTokens(key);
-  if (tokens.includes('pct') || tokens.includes('percent') || tokens.includes('percentage')) {
-    if (tokens.includes('change')) return 'The percentage change';
-    return 'The percentage';
-  }
-  if (tokens.includes('days') || tokens.includes('day')) return 'The duration';
-  return humanLabel(key);
+  const words = humanLabel(key)
+    .replace(/\bPct\b/g, 'percentage')
+    .replace(/\bAvg\b/g, 'average')
+    .toLowerCase();
+  if (/\bweekend\b/.test(words)) return 'Weekend';
+  if (/\bweekday\b/.test(words) && !/\bday of\b/.test(words)) return 'Weekday';
+  return words.replace(/^\w/, (letter) => letter.toUpperCase());
 }
 
 function sqlInterpretation(sql: string): string {
-  const tables = [...sql.matchAll(/\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi)].map(
-    (match) => match[1]?.replaceAll('_', ' ') ?? '',
+  const ctes = new Set(
+    [...sql.matchAll(/(?:\bwith\b|,)\s*([a-z_][a-z0-9_]*)\s+as\s*\(/gi)].map(
+      (match) => match[1]?.toLowerCase() ?? '',
+    ),
   );
-  const unique = [...new Set(tables.filter(Boolean))];
-  return unique.length > 0
-    ? `Interpreted as: a read-only query on ${unique.join(' and ')}`
-    : 'Interpreted as: a read-only query';
+  const tables = [...sql.matchAll(/\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi)]
+    .map((match) => match[1]?.toLowerCase() ?? '')
+    .filter((table) => table && !ctes.has(table));
+  const nouns: Record<string, string> = {
+    customers: 'customers',
+    branches: 'branches',
+    onboarding_applications: 'onboarding applications',
+    transactions: 'transactions',
+  };
+  const subjects = [...new Set(tables.map((table) => nouns[table] ?? table.replaceAll('_', ' ')))];
+  const measures = [...sql.matchAll(/\b(count|sum|avg|min|max)\s*\(/gi)].map((match) => {
+    const fn = match[1]?.toLowerCase();
+    if (fn === 'count') return 'a count';
+    if (fn === 'sum') return 'a total';
+    if (fn === 'avg') return 'an average';
+    if (fn === 'min') return 'a minimum';
+    return 'a maximum';
+  });
+  const grouping = sql.match(/\bgroup by\s+(.+?)(?:\border by\b|\blimit\b|$)/i)?.[1];
+  const dates = [...sql.matchAll(/'(\d{4}-\d{2}-\d{2})'/g)].map((match) => match[1]);
+  const bits = [
+    measures.length > 0 ? [...new Set(measures)].join(' and ') : 'the requested figures',
+    subjects.length > 0 ? `for ${subjects.join(' and ')}` : null,
+    grouping ? `grouped by ${grouping.replace(/[a-z_]+\./gi, '').replaceAll('_', ' ')}` : null,
+    dates.length > 0 ? `from ${dates[0]} to ${dates[dates.length - 1]}` : null,
+  ].filter(Boolean);
+  return `Interpreted as: ${bits.join(', ')}`;
 }
 
 function withoutUnverifiedNumbers(text: string, allowed: Set<string>): string {
@@ -461,8 +486,6 @@ export async function answerQuestion(
   try {
     if (interpretation.sql && !interpretation.spec) {
       let rows = executeReadOnlySql(interpretation.sql);
-      const reshaped = reshapeScalarCount(effective, rows);
-      if (reshaped) rows = reshaped;
       const reviewer = currentAnalyst();
       const sqlNeedsReview =
         rows.length === 0 ||
@@ -479,8 +502,6 @@ export async function answerQuestion(
         if (repaired?.sql) {
           interpretation = { ...interpretation, sql: repaired.sql };
           rows = executeReadOnlySql(repaired.sql);
-          const repairedShape = reshapeScalarCount(effective, rows);
-          if (repairedShape) rows = repairedShape;
         } else if (repaired?.spec) {
           interpretation = { ...interpretation, spec: repaired.spec };
           delete interpretation.sql;
@@ -513,21 +534,11 @@ export async function answerQuestion(
         const missingUnits = ambiguousPercent
           ? numericNames
           : numericColumnsNeedUnits(rows, declared);
-        const shapeProblem = shapeMismatch(
-          effective,
-          null,
-          rows,
-          interpretation.resultShape ?? inferResultShape(effective, null),
-        );
-        if (shapeProblem) {
-          const recovered = reshapeScalarCount(effective, rows);
-          if (recovered) rows = recovered;
-        }
         const shapeStillWrong = shapeMismatch(
           effective,
           null,
           rows,
-          interpretation.resultShape ?? inferResultShape(effective, null),
+          expectedResultShape(effective, null, rows, interpretation.resultShape),
         );
         if (missingUnits.length > 0 || shapeStillWrong) {
           const answer = presentNonQuery({
@@ -913,7 +924,7 @@ export async function answerQuestion(
           .filter((item) => item.whole > 0)
           .map(
             (item) =>
-              `${formatShare(item.part)} of ${formatShare(item.whole)} (${item.percent.toFixed(2)}%) are among ${population}.`,
+              `${formatShare(item.part)} of ${formatShare(item.whole)} ${population} (${item.percent.toFixed(2)}%).`,
           );
         if (spoken.length > 0) {
           answer.answerText = `${answer.answerText} ${spoken.join(' ')}`;

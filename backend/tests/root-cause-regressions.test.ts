@@ -5,7 +5,14 @@ import { databaseFileExists } from '../src/db/connection.js';
 import { findUnknownPlace, questionGuardMessage } from '../src/nlu/guards.js';
 import { handleGracefully } from '../src/nlu/graceful.js';
 import { isClearlyNonEnglish } from '../src/nlu/language.js';
-import { shareMatchKeys, userAskedForShare } from '../src/nlu/shareIntent.js';
+import {
+  describeSharePopulation,
+  shareDenominatorSpec,
+  shareMatchKeys,
+  userAskedForShare,
+} from '../src/nlu/shareIntent.js';
+import { validateQuerySpec } from '../src/query/validateSpec.js';
+import { QuerySecurityError } from '../src/security/allowlist.js';
 import { extractEntities } from '../src/nlu/extract.js';
 import { reshapeScalarCount } from '../src/nlu/resultShape.js';
 import { validateReadOnlySql } from '../src/query/safeSql.js';
@@ -127,6 +134,83 @@ describe('root-cause regressions', () => {
     const data = await ask('How many customers are in the East region?');
     expect(data.status).toBe('answered');
     expect(data.answerText).toMatch(/Only one branch matched/);
+  });
+
+  it('builds a share denominator without the numerator status condition', () => {
+    const denominator = shareDenominatorSpec({
+      dataset: 'onboarding',
+      dimensions: [],
+      measures: ['approved_count'],
+      filters: [
+        { field: 'city', op: 'eq', value: 'Pune' },
+        { field: 'status', op: 'eq', value: 'approved' },
+      ],
+      shareOf: {
+        filters: [
+          { field: 'city', op: 'eq', value: 'Pune' },
+          { field: 'status', op: 'eq', value: 'approved' },
+        ],
+      },
+    });
+    expect(denominator.measures).toEqual(['application_count']);
+    expect(denominator.filters).toEqual([{ field: 'city', op: 'eq', value: 'Pune' }]);
+  });
+
+  it('lists every matching branch in a regional breakdown', async () => {
+    const data = await ask('How many customers are in the West region?');
+    expect(data.status).toBe('answered');
+    expect(data.answerText).not.toMatch(/Only one branch matched/);
+    expect(data.answerText).toMatch(/Mumbai Fort/);
+    expect(data.answerText).toMatch(/Pune FC Road/);
+  });
+
+  it('lets a misspelt multi-word branch reach the answer path', async () => {
+    const graceful = handleGracefully(
+      'How many customers are booked at Kolkatta Park Street branch?',
+    );
+    expect(graceful.block).toBeUndefined();
+    const unknown = handleGracefully('How many customers are booked at Pune MG Road branch?');
+    expect(unknown.block?.message ?? '').toMatch(/Pune MG Road/);
+  });
+
+  it('accepts a query with more than one CTE and rejects broken SQL without throwing a raw database error', () => {
+    expect(
+      validateReadOnlySql(
+        'WITH a AS (SELECT id FROM branches), b AS (SELECT id FROM customers) SELECT COUNT(*) AS n FROM b',
+      ),
+    ).toMatch(/LIMIT/);
+    expect(() => executeReadOnlySql('SELECT missing_column FROM customers LIMIT 1')).toThrow(
+      QuerySecurityError,
+    );
+  });
+
+  it('accepts a null date field when the plan has no date filter', () => {
+    const spec = validateQuerySpec({
+      dataset: 'customers',
+      dimensions: [],
+      measures: ['customer_count'],
+      filters: [],
+      dateField: null,
+    });
+    expect(spec.dateField).toBeUndefined();
+  });
+
+  it('keeps tests on the mock provider and a temporary ledger', () => {
+    expect(process.env.AI_PROVIDER).toBe('mock');
+    expect(process.env.GROQ_API_KEY).toBe('');
+    expect(process.env.PROVIDER_LEDGER_PATH).toMatch(/cda-test-ledger/);
+  });
+
+  it('describes a share population in plain English', () => {
+    const text = describeSharePopulation({
+      dataset: 'customers',
+      dimensions: [],
+      measures: ['customer_count'],
+      filters: [{ field: 'city', op: 'eq', value: 'Pune' }],
+      shareOf: { filters: [{ field: 'city', op: 'eq', value: 'Pune' }] },
+    });
+    expect(text).toBe('city is Pune');
+    expect(text).not.toMatch(/\beq\b/);
   });
 
   it('still answers English questions with Indian names and lakh', async () => {

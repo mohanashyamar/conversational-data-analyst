@@ -173,6 +173,7 @@ function coerceSpec(input: unknown): unknown {
   else if (!Array.isArray(record.filters)) {
     throw new QuerySecurityError('Model output included malformed filters.');
   }
+  if (record.dateField === null || record.dateField === '') delete record.dateField;
   if (record.orderBy === null) delete record.orderBy;
   if (record.limit === null) delete record.limit;
   if (record.offset === null) delete record.offset;

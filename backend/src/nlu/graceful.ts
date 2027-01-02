@@ -293,13 +293,27 @@ function rewriteEntities(question: string): { question: string; notes: string[] 
   return { question: next, notes: [...new Set(notes)] };
 }
 
+function branchPhraseMatches(phrase: string): boolean {
+  const tokens = phrase.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = BRANCH_CATALOG.filter((branch) => {
+    const names = [branch.name.toLowerCase(), ...branch.aliases];
+    return names.some((name) => {
+      const parts = name.split(/\s+/);
+      if (parts.length !== tokens.length) return false;
+      return parts.every((part, index) => editDistance(tokens[index] ?? '', part) <= 1);
+    });
+  });
+  return matches.length === 1;
+}
+
 function unknownNamedPlace(question: string): string | null {
-  const match = question.match(/\b(?:in|at)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/);
+  const match = question.match(/\b(?:in|at)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})\b/);
   if (!match?.[1]) return null;
-  const place = match[1];
+  const place = match[1].replace(/\s+branch$/i, '');
   const lower = place.toLowerCase();
   if (CITY_ALIASES[lower]) return null;
   if (CITY_CATALOG.some((city) => city.toLowerCase() === lower)) return null;
+  if (branchPhraseMatches(place)) return null;
   if (BRANCH_CATALOG.some((branch) => branch.name.toLowerCase().startsWith(lower))) return null;
   if (
     BRANCH_CATALOG.some(
@@ -590,7 +604,7 @@ export function handleGracefully(
         branch.name.toLowerCase() === phrase.toLowerCase() ||
         (branch.aliases as readonly string[]).includes(phrase.toLowerCase()),
     );
-    if (!knownBranch) {
+    if (!knownBranch && !branchPhraseMatches(phrase)) {
       const close = closestUnique(phrase.toLowerCase(), branchCandidates());
       const nearby = close
         ? ` The closest branch name is ${close.canonical}.`
@@ -608,6 +622,9 @@ export function handleGracefully(
           interpretedAs: interpretLine({ blocked: `unknown branch ${phrase}` }),
         },
       };
+    }
+    if (!knownBranch && branchPhraseMatches(phrase)) {
+      notes.push(`I took ${phrase} to mean the matching branch.`);
     }
   }
 

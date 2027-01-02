@@ -20,7 +20,9 @@ export interface LedgerEntry {
   remainingTokens: number | null;
 }
 
-const ledgerPath = path.resolve(config.backendRoot, 'data/provider-ledger.json');
+const ledgerPath = process.env.PROVIDER_LEDGER_PATH
+  ? path.resolve(process.env.PROVIDER_LEDGER_PATH)
+  : path.resolve(config.backendRoot, 'data/provider-ledger.json');
 const entries = new Map<string, LedgerEntry>();
 let loaded = false;
 

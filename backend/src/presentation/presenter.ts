@@ -23,6 +23,7 @@ import {
   formatPercent,
   formatPeriod,
 } from './format.js';
+import { plainFilter } from '../nlu/shareIntent.js';
 
 const MEASURE_LABEL: Record<MeasureId, string> = {
   application_count: 'Applications',
@@ -360,10 +361,7 @@ function buildKpis(spec: QuerySpec, rows: QueryRow[]): KpiItem[] {
 }
 
 function describeFilters(spec: QuerySpec): string[] {
-  return spec.filters.map((filter) => {
-    const value = Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value);
-    return `${filter.field} ${filter.op} ${value}`;
-  });
+  return spec.filters.map((filter) => plainFilter(filter));
 }
 
 function buildAnswerText(

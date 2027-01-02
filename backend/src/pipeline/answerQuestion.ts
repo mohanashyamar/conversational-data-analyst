@@ -25,6 +25,7 @@ import {
 import {
   describeSharePopulation,
   isAdditiveMeasure,
+  shareDenominatorSpec,
   shareMatchKeys,
   userAskedForShare,
 } from '../nlu/shareIntent.js';
@@ -757,9 +758,11 @@ export async function answerQuestion(
 
     const regionFilter = executable.filters.find((filter) => filter.field === 'region');
     if (regionFilter && executable.dimensions.length === 0 && executable.intent !== 'list') {
+      const { limit: _limit, orderBy: _orderBy, ...breakdownBase } = executable;
       const breakdown = executeCompiledQuery(
-        compileQuery({ ...executable, dimensions: ['branch'], shareOf: undefined }),
+        compileQuery({ ...breakdownBase, dimensions: ['branch'], shareOf: undefined }),
       );
+      const branchCount = new Set(breakdown.map((row) => String(row.branch ?? ''))).size;
       const measure = executable.measures[0] ?? '';
       const parts = breakdown.map((row) => {
         const raw = Number(row[measure] ?? 0);
@@ -769,9 +772,9 @@ export async function answerQuestion(
             : formatNumber(raw);
         return `${String(row.branch)}: ${formatted}`;
       });
-      if (parts.length === 1) {
+      if (branchCount === 1) {
         answer.answerText = `${answer.answerText} Only one branch matched. By branch: ${parts[0]}.`;
-      } else if (parts.length > 1) {
+      } else if (branchCount > 1) {
         answer.answerText = `${answer.answerText} By branch: ${parts.join(' · ')}.`;
       }
     }
@@ -840,23 +843,17 @@ export async function answerQuestion(
     if (executable.shareOf && userAskedForShare(effective)) {
       const measure = executable.measures[0] ?? '';
       const matchKeys = shareMatchKeys(executable);
-      const shareRows = executeCompiledQuery(
-        compileQuery({
-          dataset: executable.dataset,
-          dimensions: executable.dimensions,
-          measures: executable.measures,
-          filters: executable.shareOf.filters,
-          ...(executable.dateField ? { dateField: executable.dateField } : {}),
-        }),
-      );
+      const denominator = shareDenominatorSpec(executable);
+      const shareRows = executeCompiledQuery(compileQuery(denominator));
+      const denominatorMeasure = denominator.measures[0] ?? measure;
       const shareParts = executed.rows.map((row) => {
         const part = Number(row[measure] ?? 0);
         const match = shareRows.find((candidate) =>
           matchKeys.every((key) => String(candidate[key] ?? '') === String(row[key] ?? '')),
         );
         const whole = Number(
-          match?.[measure] ??
-            (executable.dimensions.length === 0 ? shareRows[0]?.[measure] : 0) ??
+          match?.[denominatorMeasure] ??
+            (executable.dimensions.length === 0 ? shareRows[0]?.[denominatorMeasure] : 0) ??
             0,
         );
         const percent = whole > 0 ? (part / whole) * 100 : 0;
@@ -905,7 +902,21 @@ export async function answerQuestion(
         cached: false,
       };
     }
-    throw error;
+    logger.warn('query_failed', {
+      question,
+      error: error instanceof Error ? error.message : 'unknown',
+    });
+    return {
+      answer: presentNonQuery({
+        question,
+        status: 'unsupported',
+        message: 'I could not run that analysis safely. Please rephrase the question.',
+        suggestions: interpretation.suggestions,
+        confidence: interpretation.confidence,
+        interpretedAs: interpretLine({ blocked: 'query failed', notes: graceful.notes }),
+      }),
+      cached: false,
+    };
   }
 }
 

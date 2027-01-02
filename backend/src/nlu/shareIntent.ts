@@ -26,17 +26,76 @@ export function shareMatchKeys(spec: QuerySpec): string[] {
   return keys;
 }
 
+const STATUS_MEASURE: Record<string, string> = {
+  approved_count: 'approved',
+  rejected_count: 'rejected',
+  pending_count: 'pending',
+};
+
+export function shareDenominatorSpec(spec: QuerySpec): QuerySpec {
+  const numeratorStatus =
+    STATUS_MEASURE[spec.measures[0] ?? ''] ??
+    spec.filters.find((filter) => filter.field === 'status' && !Array.isArray(filter.value))?.value;
+  const source = spec.shareOf?.filters?.length ? spec.shareOf.filters : spec.filters;
+  const numeratorHasReason = spec.filters.some((filter) => filter.field === 'rejection_reason');
+  const filters = source.filter((filter) => {
+    if (filter.field === 'rejection_reason') return false;
+    if (filter.field !== 'status' || numeratorHasReason || numeratorStatus === undefined)
+      return true;
+    const values = Array.isArray(filter.value) ? filter.value.map(String) : [String(filter.value)];
+    return !values.every((value) => value.toLowerCase() === String(numeratorStatus).toLowerCase());
+  });
+  const measures =
+    spec.dataset === 'onboarding'
+      ? (['application_count'] as QuerySpec['measures'])
+      : spec.measures.filter((measure) => isAdditiveMeasure(measure));
+  return {
+    dataset: spec.dataset,
+    dimensions: spec.dimensions,
+    measures: measures.length > 0 ? measures : spec.measures,
+    filters,
+    ...(spec.dateField ? { dateField: spec.dateField } : {}),
+  };
+}
+
+const FIELD_LABEL: Record<string, string> = {
+  segment: 'segment',
+  branch: 'branch',
+  status: 'status',
+  date: 'date',
+  channel: 'channel',
+  city: 'city',
+  customer: 'customer',
+  customer_number: 'customer number',
+  amount: 'amount',
+  txn_type: 'transaction type',
+  rejection_reason: 'rejection reason',
+  region: 'region',
+  weekday: 'weekday',
+};
+
+const OP_LABEL: Record<string, string> = {
+  eq: 'is',
+  in: 'is one of',
+  nin: 'is not',
+  gte: 'is on or after',
+  lte: 'is on or before',
+  gt: 'is after',
+  lt: 'is before',
+};
+
+export function plainFilter(filter: { field: string; op: string; value: unknown }): string {
+  const value = Array.isArray(filter.value) ? filter.value.join(' and ') : String(filter.value);
+  return `${FIELD_LABEL[filter.field] ?? filter.field} ${OP_LABEL[filter.op] ?? filter.op} ${value}`;
+}
+
 export function describeSharePopulation(spec: QuerySpec): string {
-  const filters = spec.shareOf?.filters ?? [];
+  const filters = shareDenominatorSpec(spec).filters;
   if (filters.length === 0) {
     if (spec.dataset === 'customers') return 'all customers in the dataset';
     if (spec.dataset === 'onboarding') return 'all onboarding applications in the dataset';
     if (spec.dataset === 'transactions') return 'all transactions in the dataset';
     return 'all matching records in the dataset';
   }
-  const parts = filters.map((filter) => {
-    const value = Array.isArray(filter.value) ? filter.value.join(' and ') : String(filter.value);
-    return `${filter.field} ${filter.op} ${value}`;
-  });
-  return parts.join(', ');
+  return filters.map((filter) => plainFilter(filter)).join(', ');
 }

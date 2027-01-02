@@ -9,7 +9,7 @@ import {
 import type { QueryRow } from './executor.js';
 
 const TABLE_PATTERN = /\b(?:from|join)\s+([a-z_][a-z0-9_]*)/gi;
-const CTE_PATTERN = /\b(?:with|,)\s+([a-z_][a-z0-9_]*)\s+as\s*\(/gi;
+const CTE_PATTERN = /(?:\bwith\b|,)\s*([a-z_][a-z0-9_]*)\s+as\s*\(/gi;
 const TABLE_ALIAS_PATTERN = /\b(?:from|join)\s+[a-z_][a-z0-9_]*(?:\s+as)?\s+([a-z_][a-z0-9_]*)/gi;
 
 const SQL_WORDS = new Set(
@@ -138,8 +138,14 @@ export function executeReadOnlySql(sql: string, timeoutMs = 2_000): QueryRow[] {
   const safe = validateReadOnlySql(sql);
   const db = getReadOnlyDb();
   const started = Date.now();
-  const statement = db.prepare(safe);
-  const rows = statement.all() as QueryRow[];
+  let rows: QueryRow[];
+  try {
+    rows = db.prepare(safe).all() as QueryRow[];
+  } catch (error) {
+    throw new QuerySecurityError(
+      error instanceof Error ? error.message : 'The read-only query could not be executed.',
+    );
+  }
   if (Date.now() - started > timeoutMs) {
     throw new QuerySecurityError('The read-only query exceeded the time limit.');
   }

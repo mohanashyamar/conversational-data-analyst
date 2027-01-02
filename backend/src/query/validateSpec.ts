@@ -161,6 +161,13 @@ function assertAllowedValues(field: string, values: string[], allowed: readonly 
 }
 
 export function validateQuerySpec(input: unknown): QuerySpec {
+  if (typeof input === 'object' && input !== null && 'dateField' in input) {
+    const record = input as { dateField?: unknown };
+    if (record.dateField === null || record.dateField === '') {
+      const { dateField: _dateField, ...rest } = record;
+      input = rest;
+    }
+  }
   const parsed = querySpecSchema.safeParse(input);
   if (!parsed.success) {
     const detail = parsed.error.issues
